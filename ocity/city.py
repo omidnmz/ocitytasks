@@ -1268,6 +1268,7 @@ class CityHall:
             items.append(t)
         order = {k: i for i, k in enumerate(self.cfg.building_priority)}
         items.sort(key=lambda t: (
+            t.kind != "path_setup",  # laying out the next path comes before everything else
             (t.due_date or today) >= today, t.priority != "high", t.due_time or "99",
             order.get(t.building, 99), t.id,
         ))
@@ -1454,16 +1455,20 @@ class CityHall:
         """One building at a time gets a «lay out its path» task, answered in the Mini App with the guide.
         Technician work first, then the priority buildings; a building whose setup task was removed is skipped."""
         open_ = self.db.open_tasks()
-        if any(t.kind == "path_setup" for t in open_):
-            return None
+        for t in open_:
+            if t.kind == "path_setup":  # laying out paths comes first among today's work
+                if t.priority != "high":
+                    self.db.update_task(t.id, priority="high")
+                return None
         with_path = {p["building"] for p in self.db.active_paths()}
         dropped = {r["building"] for r in self.db.conn.execute(
             "SELECT building FROM tasks WHERE kind='path_setup' AND status IN ('dropped', 'done')")}
-        order = ["technician"] + list(self.cfg.building_priority) + list(BUILDINGS)
+        order = ["technician", "retail"] + list(self.cfg.building_priority) + list(BUILDINGS)
         for key in dict.fromkeys(order):
             if key in BUILDINGS and key not in self.PATH_SETUP_SKIP and key not in with_path and key not in dropped:
                 return self._quiet_add(f"🧭 مسیر {BUILDINGS[key].name} رو با {GUIDE} بچین", key, "today", now,
-                                       kind="path_setup", due_date=self.local(now).date().isoformat())
+                                       kind="path_setup", priority="high",
+                                       due_date=self.local(now).date().isoformat())
         return None
 
     def path_progress(self, path_id: int) -> tuple[int, int, Task | None]:

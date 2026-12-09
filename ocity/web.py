@@ -256,7 +256,11 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
         if building not in BUILDINGS or not goal or not steps:
             return web.json_response({"error": "bad path"}, status=400)
         first = city.create_path(building, goal, steps, now_utc())
-        return web.json_response({"ok": True, "message": f"🧭 {GUIDE}: مسیر ثبت شد. قدم اول، از همین امروز:\n{first.title}"})
+        nxt = next((t for t in city.db.open_tasks() if t.kind == "path_setup"), None)
+        return web.json_response({
+            "ok": True, "message": f"🧭 {GUIDE}: مسیر ثبت شد. قدم اول، از همین امروز:\n{first.title}",
+            "next": {"building": nxt.building, "name": BUILDINGS[nxt.building].name} if nxt else None,
+        })
 
     async def set_time(request: web.Request) -> web.Response:
         body = await request.json()
