@@ -26,7 +26,7 @@ follows up on tasks at the right moment, and learns how you work.
 - **Check-ins** (14:00 and 20:00) over today's tasks that have no time yet.
 - **Content sprint**: for the first 3 days it follows up three times a day until several days of content are planned, filmed, edited and scheduled.
 - **/plan**: paste a content plan and it becomes dated Media Hub tasks, with prep tasks for staff
-- **/path**: each project gets a goal and its steps. Only the next step shows in today's work; ticking it brings the one after. The guide «یار» in City Hall names each path's next step every morning and nudges a path that hasn't moved for 3 days
+- **/path**: each project gets a goal and its steps. Only the next step shows in today's work; ticking it brings the one after. The guide «هی او» in City Hall names each path's next step every morning and nudges a path that hasn't moved for 3 days
   two days before. One line per piece works without Claude:
   `2026-11-05 | Crocs | size guide | reel | black and white classics` (date | business | title | format | prep).
   With a Claude key it also reads free-form plans.

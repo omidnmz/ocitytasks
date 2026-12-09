@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from . import capture
 from .buildings import BUILDINGS
 
-GUIDE = "یار"  # the guide who lives in City Hall and speaks for the paths
+GUIDE = "هی او"  # the guide who lives in City Hall and speaks for the paths
 STALL_DAYS = 3  # a path that hasn't moved this long gets a follow-up
 
 HEAD = re.compile(r"^\s*#\s*(مسیر|path)\s*[:：]\s*(.+)$", re.I | re.M)
