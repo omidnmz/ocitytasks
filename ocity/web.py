@@ -27,6 +27,7 @@ from aiohttp import web
 from . import pipeline
 from .buildings import BUILDINGS
 from .city import CityHall
+from .paths import GUIDE
 
 log = logging.getLogger(__name__)
 
@@ -247,6 +248,16 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
         result = city.import_marketing_plan(text, now_utc())
         return web.json_response({"ok": True, "message": result.reply, "ask_times": result.ask_times})
 
+    async def add_path(request: web.Request) -> web.Response:
+        body = await request.json()
+        building = str(body.get("building", ""))
+        goal = str(body.get("goal", "")).strip()[:200]
+        steps = [str(s).strip()[:300] for s in body.get("steps", []) if str(s).strip()][:30]
+        if building not in BUILDINGS or not goal or not steps:
+            return web.json_response({"error": "bad path"}, status=400)
+        first = city.create_path(building, goal, steps, now_utc())
+        return web.json_response({"ok": True, "message": f"🧭 {GUIDE}: مسیر ثبت شد. قدم اول، از همین امروز:\n{first.title}"})
+
     async def set_time(request: web.Request) -> web.Response:
         body = await request.json()
         kind, at = str(body.get("kind", "")), str(body.get("at", ""))
@@ -266,6 +277,7 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
     app.router.add_post("/api/task/{id:\\d+}/{action}", task_action)
     app.router.add_post("/api/building", add_building)
     app.router.add_post("/api/plan", add_plan)
+    app.router.add_post("/api/path", add_path)
     app.router.add_post("/api/time", set_time)
     app.router.add_get("/api/prompts", prompts)
     app.router.add_post("/api/building/{key}", edit_building)
