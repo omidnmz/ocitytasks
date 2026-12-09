@@ -646,3 +646,17 @@ def test_a_new_path_replaces_the_old_one_and_a_stalled_path_gets_a_push(city):
     state = city.city_state(at(6, 15))
     assert state["paths"][0]["next"] == "قدم تازه" and state["guide"]["name"] == "هی او"
     assert "تکون نخورده" in state["guide"]["say"][0]
+
+
+def test_one_building_at_a_time_gets_a_lay_out_your_path_task(city):
+    city.seed(at(2, 8))
+    setup = [t for t in city.db.open_tasks() if t.kind == "path_setup"]
+    assert len(setup) == 1 and setup[0].building == "technician"
+    first = city.create_path("technician", "۳ دندانپزشکی ثابت", ["لیست ۱۰ کلینیک", "پیام معرفی"], at(2, 9))
+    assert first.title == "لیست ۱۰ کلینیک"
+    assert city.db.get_task(setup[0].id).status == "done"
+    nxt = [t for t in city.db.open_tasks() if t.kind == "path_setup"]
+    assert len(nxt) == 1 and nxt[0].building != "technician"
+    city.drop(nxt[0].id, at(2, 10))  # not now: the next building's turn
+    after = [t for t in city.db.open_tasks() if t.kind == "path_setup"]
+    assert len(after) == 1 and after[0].building not in ("technician", nxt[0].building)

@@ -96,6 +96,17 @@
   .path .pb i { display: block; height: 100%; background: linear-gradient(90deg, #fbbf24, #f59e0b); }
   .path .pc { font-size: 12px; color: var(--muted); font-weight: 700; }
   .path.stall .pn { color: var(--danger); }
+  .wiz .guide { margin-top: 4px; box-shadow: none; }
+  .wiz textarea { min-height: 70px; margin-top: 10px; }
+  .wiz .chain { margin: 12px 0 4px; display: grid; gap: 6px; }
+  .wiz .ln { display: flex; gap: 8px; align-items: center; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 13.5px; }
+  .wiz .ln .n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    background: #fde68a; color: #92400e; font-size: 12px; font-weight: 800; }
+  .wiz .ln.goal .n { background: #10b981; color: #fff; }
+  .wiz .ln input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--text); }
+  .wiz .ln button { flex: none; border: 0; background: transparent; color: var(--muted); font-size: 16px; }
+  .wiz .row { display: flex; gap: 8px; margin-top: 10px; }
+  .wiz .hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.7; }
   .note { font-size: 12px; color: var(--muted); margin: 2px 4px 0; }
 
   /* stage card */
@@ -989,6 +1000,55 @@ function drawGuide() {
   $("guide").querySelectorAll(".path").forEach((el) => el.onclick = () => openBuilding(el.dataset.b));
 }
 
+/* ---------- laying out a path with the guide: the goal, then backwards one step at a time ---------- */
+let W = null;
+function pathWizard(key) { W = { b: key, goal: "", back: [], stage: "goal" }; drawWizard(); }
+
+function drawWizard() {
+  const b = bmap()[W.b] || { emoji: "🧭", name: "" }, G = (S.guide && S.guide.name) || "هی او";
+  const say = (lines) => `<div class="guide"><div class="gh"><div class="av">🧭</div><div class="bub"><b>${esc(G)}</b>${lines}</div></div></div>`;
+  const fwd = [...W.back].reverse();   // steps were collected from the goal backwards
+  const chain = (edit) => `<div class="chain">` + fwd.map((s, i) => `<div class="ln"><span class="n">${fa(i + 1)}</span>` +
+      (edit ? `<input data-i="${i}" value="${esc(s)}"><button data-x="${i}">✕</button>` : `<span>${esc(s)}</span>`) + `</div>`).join("") +
+    `<div class="ln goal"><span class="n">🎯</span><span>${esc(W.goal)}</span></div></div>`;
+  let html = `<h3>${b.emoji} مسیر ${esc(b.name)}</h3><div class="wiz">`;
+  if (W.stage === "goal") {
+    html += say(`تا یه ماه دیگه توی ${esc(b.name)} دقیقاً چی باید عوض شده باشه؟<br>یه نتیجه که بشه شمردش، نه یه آرزو.`) +
+      `<textarea id="w-in" placeholder="مثلاً: ۳ دندانپزشکی مشتری ثابت">${esc(W.goal)}</textarea>
+      <div class="row"><button class="b main" id="w-next">بعدی</button></div>`;
+  } else if (W.stage === "back") {
+    const last = W.back.length ? W.back[W.back.length - 1] : W.goal;
+    html += say(`برای رسیدن به «${esc(last)}»، درست قبلش چه کاری باید انجام شده باشه؟`) + chain(false) +
+      `<textarea id="w-in" placeholder="یه کار ۱۵ تا ۶۰ دقیقه‌ای"></textarea>
+      <div class="row"><button class="b main" id="w-add">➕ قدم قبلی</button></div>` +
+      (W.back.length ? `<button class="b wide" id="w-start">✅ «${esc(last)}» رو از همین امروز می‌تونم شروع کنم</button>` : "") +
+      `<div class="hint">از هدف عقب‌عقب بیا تا برسی به کاری که همین امروز می‌شه شروعش کرد.</div>`;
+  } else {
+    html += say(`اینم مسیرت. هر وقت یه قدم رو تیک بزنی، بعدی رو خودم میارم. اگه جایی رو می‌خوای، همینجا عوضش کن.`) + chain(true) +
+      `<div class="row"><button class="b" id="w-more">➕ قدم اول‌تر</button><button class="b main" id="w-save">🧭 ثبت مسیر</button></div>`;
+  }
+  sheet(html + `</div>`);
+  const inp = $("w-in");
+  if (inp) inp.focus();
+  const val = () => (inp ? inp.value.trim() : "");
+  if ($("w-next")) $("w-next").onclick = () => { if (!val()) return toast("هدف رو بنویس."); W.goal = val(); W.stage = "back"; drawWizard(); };
+  if ($("w-add")) $("w-add").onclick = () => { if (!val()) return toast("اول بنویس چه کاری."); W.back.push(val()); drawWizard(); };
+  if ($("w-start")) $("w-start").onclick = () => { if (val()) W.back.push(val()); W.stage = "review"; drawWizard(); };
+  if ($("w-more")) $("w-more").onclick = () => { W.stage = "back"; drawWizard(); };
+  $("sheet").querySelectorAll(".wiz input[data-i]").forEach((el) => el.oninput = () => {
+    W.back[W.back.length - 1 - +el.dataset.i] = el.value; });
+  $("sheet").querySelectorAll(".wiz [data-x]").forEach((el) => el.onclick = () => {
+    W.back.splice(W.back.length - 1 - +el.dataset.x, 1); if (!W.back.length) W.stage = "back"; drawWizard(); });
+  if ($("w-save")) $("w-save").onclick = async () => {
+    const steps = [...W.back].reverse().map((s) => s.trim()).filter(Boolean);
+    if (!steps.length) return toast("حداقل یه قدم لازمه.");
+    try {
+      const r = await api("/api/path", { building: W.b, goal: W.goal, steps });
+      celebrate(); toast(r.message); closeSheet(); W = null; await load();
+    } catch (e) { toast("ثبت نشد، دوباره امتحان کن."); }
+  };
+}
+
 /* ---------- task cards ---------- */
 function card(t, opts = {}) {
   const b = bmap()[t.building];
@@ -1006,7 +1066,8 @@ function card(t, opts = {}) {
     <div class="t">${esc(t.title)}</div>
     ${meta.length ? `<div class="meta">${meta.join("")}</div>` : ""}
     <div class="acts">
-      <button class="b main" data-a="done">✅ انجام شد</button>
+      ${t.kind === "path_setup" ? `<button class="b main" data-a="wizard">🧭 بچینش</button>`
+        : `<button class="b main" data-a="done">✅ انجام شد</button>`}
       ${t.notes ? `<button class="b" data-a="script">📝 سناریو</button>` : ""}
       <button class="b" data-a="later">⏰ بعداً</button>
       <button class="b" data-a="more">⋯</button>
@@ -1113,7 +1174,8 @@ function openBuilding(key) {
   if (tg) tg.HapticFeedback.selectionChanged();
   const P = (S.paths || []).filter((p) => p.building === key && p.next);
   sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` + stageCard(b) +
-    (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>` : "") +
+    (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>`
+      : `<button class="b wide" id="lay-path">🧭 مسیر این ساختمون رو بچین</button>`) +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
     (b.tasks.length ? b.tasks.map((t) => card(t, { noBuilding: true })).join("")
       : '<div class="empty">این ساختمون فعلاً کار بازی نداره.</div>') +
@@ -1122,6 +1184,7 @@ function openBuilding(key) {
   if (key === "media") bindMedia();
   if (key === "marketing") bindMarketing();
   $("edit-here").onclick = () => editBuilding(key);
+  if ($("lay-path")) $("lay-path").onclick = () => pathWizard(key);
   $("add-here").onclick = () => { closeSheet(); pick.building = key; drawChips(); show("add"); $("text").focus(); };
 }
 
@@ -1271,6 +1334,10 @@ function showHistory() {
 
 function cardAction(id, a) {
   if (a === "done") return act(id, "done");
+  if (a === "wizard") {
+    const t = [...S.today, ...S.buildings.flatMap((b) => b.tasks || [])].find((x) => x.id === id);
+    return pathWizard(t ? t.building : "technician");
+  }
   if (a === "script") {
     const t = [...S.today, ...S.buildings.flatMap((b) => b.tasks || [])].find((x) => x.id === id);
     return choose(esc(t ? t.title : ""), [["done", "✅ انجام شد"], ["later", "⏰ بعداً"]], (v) => cardAction(id, v), scriptBox(t && t.notes));

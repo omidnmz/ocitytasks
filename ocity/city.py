@@ -105,6 +105,8 @@ class CityHall:
         self.move_into_districts()
         self.start_pipeline()
         self.drop_old_content_plan()
+        if self.db.get_state("seeded"):
+            self.ensure_path_setup(datetime.now(self.tz))
 
     # --- the Mayor's own building settings --------------------------------
     def building_settings(self) -> dict[str, dict]:
@@ -251,6 +253,7 @@ class CityHall:
             )
         self.db.set_state("seeded", "1")
         self.ensure_marketing_tasks(now)
+        self.ensure_path_setup(now)
 
     def start_content_sprint(self, now: datetime) -> int:
         mission_id = self.db.add_mission("اسپرینت محتوا", now, now + timedelta(days=SPRINT_DAYS))
@@ -633,6 +636,9 @@ class CityHall:
         Returns what City Hall (or the guide) says next, with its own sign."""
         if task.path_id:
             return self.next_on_path(task, now)
+        if task.kind == "path_setup":
+            self.ensure_path_setup(now)
+            return ""
         today = self.local(now).date()
         card = self.db.get_task(task.link_id) if task.link_id else None
         if task.kind == "filming" and card and card.status == "open":
@@ -842,6 +848,8 @@ class CityHall:
         self.db.log(task_id, "dropped", now=now)
         if task and task.path_id and task.status == "open":
             return self.next_on_path(task, now)
+        if task and task.kind == "path_setup":
+            self.ensure_path_setup(now)
         return ""
 
     def undo(self, task_id: int, now: datetime) -> Task | None:
@@ -1409,25 +1417,54 @@ class CityHall:
             return Result("مسیری توش پیدا نکردم. زیر «#مسیر:» و «#هدف:» قدم‌ها رو خط به خط بنویس.", [])
         added, lines = [], []
         for p in plans:
-            for old in self.db.active_paths():  # a new path for a building replaces its old one
-                if old["building"] == p.building:
-                    for s in self.db.path_steps(old["id"]):
-                        if s.status in ("open", "queued"):
-                            self.db.update_task(s.id, status="dropped", next_nudge_at=None)
-                    self.db.close_path(old["id"], now)
             goal = p.goal or p.steps[-1]
-            path_id = self.db.add_path(p.building, goal, now)
-            for i, step in enumerate(p.steps):
-                if i == 0:
-                    added.append(self.add(step, p.building, now=now, path_id=path_id, step_order=i))
-                else:
-                    self.db.add_task(step, p.building, "today", path_id=path_id, step_order=i,
-                                     status="queued", now=now)
+            added.append(self.create_path(p.building, goal, p.steps, now))
             b = BUILDINGS[p.building]
             lines.append(f"{b.emoji} {b.name}: {goal} ({len(p.steps)} قدم)\n    قدم اول: {p.steps[0]}")
         head = f"🧭 {GUIDE}: مسیر{'ها' if len(plans) > 1 else ''} ثبت شد."
         tail = "هر بار فقط قدم بعدی میاد توی کارهای امروز. تیکش که بزنی، بعدی رو خودم میارم."
         return Result(f"{head}\n\n" + "\n".join(lines) + f"\n\n{tail}", added)
+
+    def create_path(self, building: str, goal: str, steps: list[str], now: datetime) -> Task:
+        """A building's path: its first step opens today, the rest wait their turn. Replaces an older path,
+        and finishes the «lay out this path» task if there was one. Returns the first step."""
+        for old in self.db.active_paths():
+            if old["building"] == building:
+                for s in self.db.path_steps(old["id"]):
+                    if s.status in ("open", "queued"):
+                        self.db.update_task(s.id, status="dropped", next_nudge_at=None)
+                self.db.close_path(old["id"], now)
+        path_id = self.db.add_path(building, goal, now)
+        first = None
+        for i, step in enumerate(steps):
+            if i == 0:
+                first = self.add(step, building, now=now, path_id=path_id, step_order=i)
+            else:
+                self.db.add_task(step, building, "today", path_id=path_id, step_order=i, status="queued", now=now)
+        for t in self.db.open_tasks():
+            if t.kind == "path_setup" and t.building == building:
+                self.db.update_task(t.id, status="done", done_at=now, next_nudge_at=None)
+                self.db.log(t.id, "done", now=now)
+        self.ensure_path_setup(now)
+        return first
+
+    PATH_SETUP_SKIP = ("cityhall", "vault")
+
+    def ensure_path_setup(self, now: datetime) -> Task | None:
+        """One building at a time gets a «lay out its path» task, answered in the Mini App with the guide.
+        Technician work first, then the priority buildings; a building whose setup task was removed is skipped."""
+        open_ = self.db.open_tasks()
+        if any(t.kind == "path_setup" for t in open_):
+            return None
+        with_path = {p["building"] for p in self.db.active_paths()}
+        dropped = {r["building"] for r in self.db.conn.execute(
+            "SELECT building FROM tasks WHERE kind='path_setup' AND status IN ('dropped', 'done')")}
+        order = ["technician"] + list(self.cfg.building_priority) + list(BUILDINGS)
+        for key in dict.fromkeys(order):
+            if key in BUILDINGS and key not in self.PATH_SETUP_SKIP and key not in with_path and key not in dropped:
+                return self._quiet_add(f"🧭 مسیر {BUILDINGS[key].name} رو با {GUIDE} بچین", key, "today", now,
+                                       kind="path_setup", due_date=self.local(now).date().isoformat())
+        return None
 
     def path_progress(self, path_id: int) -> tuple[int, int, Task | None]:
         """Steps done, steps in all, and the step up next (open, or the first still waiting)."""
