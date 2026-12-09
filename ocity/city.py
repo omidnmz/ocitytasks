@@ -890,6 +890,7 @@ class CityHall:
         out: list[Outgoing] = []
         local = self.local(now)
         today = local.date().isoformat()
+        out.extend(self.back_online(now))
 
         if local.time() >= self.cfg.morning_time and self.db.get_state("last_morning") != today:
             self.db.set_state("last_morning", today)
@@ -918,6 +919,27 @@ class CityHall:
             carried = self.carry_over(now)
             out.append(Outgoing(self.evening_wrap(now, carried), done_buttons=carried[:6]))
         return out
+
+    # --- staying up -------------------------------------------------------
+    DOWN_AFTER = timedelta(minutes=10)  # a gap between ticks this long means the city was off
+
+    def back_online(self, now: datetime) -> list[Outgoing]:
+        """Every tick leaves a mark; a long gap since the last one means the city was down, and the Mayor hears it."""
+        last = parse_iso(self.db.get_state("last_tick"))
+        self.db.set_state("last_tick", now.astimezone(self.tz).isoformat())
+        if last is None or now - last < self.DOWN_AFTER:
+            return []
+        gap = now - last
+        hours = gap.total_seconds() / 3600
+        took = (f"{int(gap.total_seconds() // 60)} دقیقه" if hours < 1 else
+                f"{round(hours)} ساعت" if hours < 48 else f"{round(hours / 24)} روز")
+        return [Outgoing(f"🔧 {GUIDE}: شهر حدود {took} خاموش بود و الان دوباره روشنه. "
+                         "اگه توی این مدت کاری کردی، همینجا بنویس تا ثبتش کنم.")]
+
+    def alive(self, now: datetime) -> bool:
+        """The minute tick ran recently: the bot is not only up, it is working."""
+        last = parse_iso(self.db.get_state("last_tick"))
+        return last is not None and now - last < timedelta(minutes=5)
 
     # --- making sure the day is not lost ---------------------------------
     def seen(self, now: datetime) -> None:

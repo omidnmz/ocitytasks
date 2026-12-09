@@ -93,3 +93,16 @@ Open the address, press «ورود با تلگرام», and the bot sends you a 
 The browser then stays logged in for 30 days. `/logout` in the bot signs every browser out.
 Reminders still come from Telegram. Optionally point `WEBAPP_URL` at the new address too, so the
 Mini App and the website are the same address.
+
+
+## Keeping the city up (watchdog)
+
+Once, in PowerShell opened with **Run as administrator**, after `git pull`:
+```
+powershell -ExecutionPolicy Bypass -File C:\ocitytasks\scripts\install-watchdog.ps1
+```
+It removes the bot task's 3-day time limit, makes the task restart itself after a crash, and adds a
+second task, `OCityWatchdog`, that checks `http://127.0.0.1:8080/health` every 5 minutes. When the
+city doesn't answer (the process died, or it hangs and the minute tick stopped), the watchdog restarts
+`OCityBot`. Each restart is written to `C:\ocitytasks\scripts\watchdog.log`, and when the city comes
+back, «هی او» tells you in Telegram how long it was off.

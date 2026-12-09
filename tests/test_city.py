@@ -668,3 +668,12 @@ def test_path_setup_is_high_priority_and_crocs_comes_right_after_technician(city
     assert setup.priority == "high" and city.today_tasks(at(2, 9))[0].id == setup.id
     city.create_path("technician", "هدف", ["قدم"], at(2, 9))
     assert [t.building for t in city.db.open_tasks() if t.kind == "path_setup"] == ["retail"]
+
+
+def test_after_a_long_gap_the_guide_says_the_city_was_off(city):
+    city.tick(at(2, 9))
+    assert city.alive(at(2, 9, 3))
+    assert not [m for m in city.tick(at(2, 9, 1)) if "خاموش بود" in m.text]
+    back = [m for m in city.tick(at(2, 14, 1)) if "خاموش بود" in m.text]
+    assert len(back) == 1 and "۵ ساعت" not in back[0].text and "5 ساعت" in back[0].text
+    assert not city.alive(at(2, 14, 10))
