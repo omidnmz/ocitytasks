@@ -78,6 +78,24 @@
   .ring::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--card); }
   .ring span { position: relative; z-index: 1; }
   .legend { color: var(--muted); font-size: 12px; margin: 10px 4px 16px; line-height: 1.8; }
+
+  /* the guide in City Hall and the projects' paths */
+  .guide { background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
+    padding: 12px; margin: 12px 0 4px; }
+  .guide .gh { display: flex; gap: 10px; align-items: flex-start; }
+  .guide .av { width: 42px; height: 42px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 20px;
+    background: linear-gradient(135deg, #fde68a, #f59e0b); box-shadow: 0 4px 12px rgba(245, 158, 11, .35); }
+  .guide .bub { background: var(--card2); border-radius: 4px 14px 14px 14px; padding: 8px 12px; font-size: 13.5px; line-height: 1.8; flex: 1; }
+  .guide .bub b { display: block; font-size: 12px; color: #b45309; margin-bottom: 2px; }
+  .paths { margin-top: 10px; display: grid; gap: 6px; }
+  .path { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 8px 10px;
+    border-radius: 12px; background: var(--card2); cursor: pointer; border-inline-start: 4px solid var(--bc); }
+  .path .pg { font-size: 13px; font-weight: 700; min-width: 0; }
+  .path .pn { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .path .pb { height: 6px; background: var(--line); border-radius: 6px; overflow: hidden; margin-top: 6px; }
+  .path .pb i { display: block; height: 100%; background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+  .path .pc { font-size: 12px; color: var(--muted); font-weight: 700; }
+  .path.stall .pn { color: var(--danger); }
   .note { font-size: 12px; color: var(--muted); margin: 2px 4px 0; }
 
   /* stage card */
@@ -224,6 +242,7 @@
 <main>
   <section class="view on" id="v-city">
     <div class="hero" id="hero"></div>
+    <div id="guide"></div>
     <div class="dchips" id="dchips"></div>
     <div id="dpanel"></div>
     <div class="stats" id="stats"></div>
@@ -362,7 +381,7 @@ function render() {
     <div><div class="v">${fa(S.lights.lit)}/${fa(S.lights.total)}</div><div class="k">روشن امروز</div></div></div>`;
   $("stats").innerHTML = stats.join("");
   $("note").textContent = fa(S.streak_line);
-  drawCity(); drawFocus(); drawBuildings(); drawToday(); drawChips();
+  drawCity(); drawGuide(); drawFocus(); drawBuildings(); drawToday(); drawChips();
   const badge = $("today-badge"), late = S.today.length;
   badge.hidden = !late; badge.textContent = fa(late);
 }
@@ -949,6 +968,27 @@ function stageCard(b) {
     <div class="sub">${sub.join("<br>")}</div></div></div>`;
 }
 
+/* ---------- the guide: one step of each path at a time ---------- */
+function pathRow(p) {
+  const b = bmap()[p.building] || { emoji: "🧭", name: "" };
+  const stall = p.idle >= 3;
+  return `<div class="path${stall ? " stall" : ""}" data-b="${esc(p.building)}" style="--bc:${color(p.building)}">
+    <div>${b.emoji}</div>
+    <div><div class="pg">${esc(p.goal)}</div>
+      <div class="pn">${stall ? `${fa(p.idle)} روزه تکون نخورده • ` : ""}قدم بعدی: ${esc(p.next || "")}</div>
+      <div class="pb"><i style="width:${Math.max(p.done / p.total * 100, 3)}%"></i></div></div>
+    <div class="pc">${fa(p.done)}/${fa(p.total)}</div></div>`;
+}
+
+function drawGuide() {
+  const G = S.guide; if (!G) { $("guide").innerHTML = ""; return; }
+  const P = (S.paths || []).filter((p) => p.next);
+  $("guide").innerHTML = `<div class="guide"><div class="gh"><div class="av">🧭</div>
+    <div class="bub"><b>${esc(G.name)}</b>${G.say.map((l) => fa(esc(l))).join("<br>")}</div></div>
+    ${P.length ? `<div class="paths">${P.map(pathRow).join("")}</div>` : ""}</div>`;
+  $("guide").querySelectorAll(".path").forEach((el) => el.onclick = () => openBuilding(el.dataset.b));
+}
+
 /* ---------- task cards ---------- */
 function card(t, opts = {}) {
   const b = bmap()[t.building];
@@ -957,6 +997,7 @@ function card(t, opts = {}) {
   if (t.overdue) meta.push(`<span class="late">⏰ عقب‌افتاده</span>`);
   else if (t.due_date && t.due_date !== S.date) meta.push(`<span>📅 ${fa(t.due_date.slice(5))}</span>`);
   if (t.due_time) meta.push(`<span>🕒 ${fa(t.due_time)}</span>`);
+  if (t.path) meta.push(`<span>🧭 قدم ${fa(t.path.step)} از ${fa(t.path.total)}</span>`);
   if (t.staff) meta.push(`<span>👥 پرسنل</span>`);
   if (t.board === "waiting") meta.push(`<span>⏳ در انتظار</span>`);
   const KB = {filming:"🎥 ضبط", editing:"✂️ تدوین", story:"📱 استوری", mkt_plan:"📣 برنامه", content_prep:"🧰 آماده‌سازی", publish:"🚀 انتشار"};
@@ -1070,7 +1111,9 @@ function editBuilding(key) {
 function openBuilding(key) {
   const b = bmap()[key];
   if (tg) tg.HapticFeedback.selectionChanged();
+  const P = (S.paths || []).filter((p) => p.building === key && p.next);
   sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` + stageCard(b) +
+    (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>` : "") +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
     (b.tasks.length ? b.tasks.map((t) => card(t, { noBuilding: true })).join("")
       : '<div class="empty">این ساختمون فعلاً کار بازی نداره.</div>') +

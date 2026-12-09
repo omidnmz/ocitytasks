@@ -12,12 +12,13 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
-from . import capture, learning, pipeline
+from . import capture, learning, paths, pipeline
 from .ai import AI, ContentItem
 from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, STARTER_TASKS, configure,
                         label)
 from .config import Config
 from .db import DB, Task, parse_iso
+from .paths import GUIDE, STALL_DAYS
 
 log = logging.getLogger(__name__)
 
@@ -344,9 +345,17 @@ class CityHall:
     def split(self, task_id: int, first_step: str, now: datetime) -> Task:
         """A stuck task becomes a small first step for today; the big one waits under construction."""
         big = self.db.get_task(task_id)
-        self.db.update_task(task_id, board="construction", due_date=None, next_nudge_at=None)
         self.db.log(task_id, "split", now=now)
-        step = self.add(f"{first_step} (قدم اول: {big.title})", big.building, now=now, kind=big.kind)
+        if big.path_id:  # the small step goes first on the path; the big one waits right behind it
+            order = big.step_order or 0
+            for s in self.db.path_steps(big.path_id):
+                if s.id != big.id and (s.step_order or 0) >= order and s.status != "done":
+                    self.db.update_task(s.id, step_order=(s.step_order or 0) + 1)
+            self.db.update_task(task_id, status="queued", step_order=order + 1, next_nudge_at=None)
+            step = self.add(first_step, big.building, now=now, kind=big.kind, path_id=big.path_id, step_order=order)
+        else:
+            self.db.update_task(task_id, board="construction", due_date=None, next_nudge_at=None)
+            step = self.add(f"{first_step} (قدم اول: {big.title})", big.building, now=now, kind=big.kind)
         if not step.next_nudge_at:
             soon = self.local(now) + timedelta(hours=1)
             self.schedule(step.id, soon.date(), soon.time().replace(second=0, microsecond=0), now)
@@ -620,7 +629,10 @@ class CityHall:
         return Result("\n".join(reply), added, ask_times=list(dict.fromkeys(ask)))
 
     def advance(self, task: Task, now: datetime) -> str:
-        """A station of the content line is done: open the next one. Returns what City Hall says next."""
+        """A station of the content line or a path's step is done: open the next one.
+        Returns what City Hall (or the guide) says next, with its own sign."""
+        if task.path_id:
+            return self.next_on_path(task, now)
         today = self.local(now).date()
         card = self.db.get_task(task.link_id) if task.link_id else None
         if task.kind == "filming" and card and card.status == "open":
@@ -632,7 +644,7 @@ class CityHall:
                                 kind="editing", brand=card.brand, due_date=day.isoformat(),
                                 due_time=self.kind_time("editing"), notes=card.notes, link_id=card.id)
             at = self.kind_time("editing")
-            return f"بعدی: ✂️ تدوین، {capture.describe_when(day, None, today)}{' ساعت ' + at if at else ''}"
+            return f"🏛 بعدی: ✂️ تدوین، {capture.describe_when(day, None, today)}{' ساعت ' + at if at else ''}"
         if task.kind == "editing" and card and card.status == "open":
             at = self.kind_time("publish")
             publish = date.fromisoformat(card.due_date) if card.due_date else today
@@ -641,9 +653,9 @@ class CityHall:
             nudge = self.first_nudge(card, now)
             if nudge:
                 self.db.update_task(card.id, next_nudge_at=nudge)
-            return f"بعدی: 📤 انتشار، {capture.describe_when(publish, None, today)}{' ساعت ' + at if at else ''}"
+            return f"🏛 بعدی: 📤 انتشار، {capture.describe_when(publish, None, today)}{' ساعت ' + at if at else ''}"
         if task.kind == "publish":
-            return "این محتوا کامل منتشر شد 🎉"
+            return "🏛 این محتوا کامل منتشر شد 🎉"
         return ""
 
     def stage_queue(self, kind: str, now: datetime) -> list[Task]:
@@ -823,9 +835,14 @@ class CityHall:
         self.db.log(task_id, "snoozed", now=now, option=option)
         return when
 
-    def drop(self, task_id: int, now: datetime) -> None:
+    def drop(self, task_id: int, now: datetime) -> str:
+        """Remove a task. A path's step that goes makes room for the next one; returns what the guide says."""
+        task = self.db.get_task(task_id)
         self.db.update_task(task_id, status="dropped", next_nudge_at=None)
         self.db.log(task_id, "dropped", now=now)
+        if task and task.path_id and task.status == "open":
+            return self.next_on_path(task, now)
+        return ""
 
     def undo(self, task_id: int, now: datetime) -> Task | None:
         """Bring a finished or removed task back to the open list; its floor comes off with it.
@@ -837,6 +854,8 @@ class CityHall:
             for t in self.db.open_tasks():
                 if t.kind == "editing" and t.link_id == task.link_id and not t.postpone_count:
                     self.db.update_task(t.id, status="dropped", next_nudge_at=None)
+        if task.path_id:
+            self.step_back(task)
         self.db.update_task(task_id, status="open", done_at=None)
         task = self.db.get_task(task_id)
         nudge = self.first_nudge(task, now)
@@ -881,6 +900,7 @@ class CityHall:
             self.db.log(task.id, "nudged", now=now)
 
         out.extend(self.mission_followups(now))
+        out.extend(self.guide_followups(now))
         out.extend(self.city_hall_calls(now))
         out.extend(self.checkins(now))
         out.extend(self.keep_the_day(now))
@@ -1034,7 +1054,10 @@ class CityHall:
         overdue = task.due_date and task.due_date < self.local(now).date().isoformat()
         prefix = "⏰ عقب افتاده: " if overdue else ("🔁 دوباره: " if task.nudge_count else "")
         text = f"{prefix}{label(task.building)}\n{task.title}\nرسیدی؟"
-        if task.postpone_count >= STUCK_AFTER:
+        if task.postpone_count >= STUCK_AFTER and task.path_id:
+            text += (f"\n\n🧭 {GUIDE}: این قدم {task.postpone_count} بار عقب افتاده. یعنی زیادی بزرگه، نه اینکه تو تنبلی. "
+                     "کوچیکش کنیم؟ ۱۰ دقیقه‌ی اولش چیه؟")
+        elif task.postpone_count >= STUCK_AFTER:
             text += (f"\n\n🐢 این کار {task.postpone_count} بار عقب افتاده. "
                      "کوچیکش کنیم، بدیمش به پرسنل یا کلاً حذفش کنیم؟")
         if task.notes:
@@ -1099,12 +1122,15 @@ class CityHall:
         return "\n".join(lines)
 
     def morning_brief(self, now: datetime) -> str:
+        text = None
         if self.ai:
             try:
-                return self.ai.brief("morning", self.context(now), self.local(now))
+                text = self.ai.brief("morning", self.context(now), self.local(now))
             except Exception:
                 log.exception("Claude brief failed; using template")
-        return self.template_morning(now)
+        text = text or self.template_morning(now)
+        guide = self.guide_brief(now)
+        return f"{text}\n\n{guide}" if guide else text
 
     def template_morning(self, now: datetime) -> str:
         return "☀️ صبح بخیر شهردار!\n" + self.streak_line(now) + "\n\n" + self.tasks_view(now)
@@ -1300,6 +1326,17 @@ class CityHall:
         built = self.db.floors_by_building()
         open_ = self.db.open_tasks()
 
+        progress: dict[int, tuple[int, int]] = {}
+
+        def path_of(t: Task) -> dict | None:
+            if not t.path_id:
+                return None
+            if t.path_id not in progress:
+                done, total, _ = self.path_progress(t.path_id)
+                progress[t.path_id] = (done, total)
+            done, total = progress[t.path_id]
+            return {"step": min(done + 1, total), "total": total}
+
         def task_json(t: Task) -> dict:
             return {
                 "id": t.id, "title": t.title, "building": t.building, "board": t.board,
@@ -1307,7 +1344,7 @@ class CityHall:
                 "overdue": bool(t.due_date and t.due_date < today and t.board == "today"),
                 "staff": bool(t.delegated), "script": bool(t.notes), "notes": (t.notes or "")[:8000] or None,
                 "high": t.priority == "high",
-                "kind": t.kind, "brand": t.brand,
+                "kind": t.kind, "brand": t.brand, "path": path_of(t),
             }
 
         order = [k for k in self.cfg.building_priority if k in BUILDINGS]
@@ -1343,6 +1380,8 @@ class CityHall:
             "buffer_line": self.buffer_line(now) if has_content else None,
             "date": today,
             "history": self.history(now),
+            "paths": self.paths_state(now),
+            "guide": {"name": GUIDE, "say": self.guide_say(now)},
         }
 
     def all_view(self, now: datetime) -> str:
@@ -1362,3 +1401,129 @@ class CityHall:
                 note = " 📝" if t.notes else ""
                 lines.append(f"{mark}#{t.id} {BUILDINGS[t.building].emoji} {t.title}{when}{staff}{note}")
         return "\n".join(lines).strip() or "هیچ کار بازی نداری 🎉"
+
+    # --- paths: each project's goal and the steps to it, and the guide who walks them --
+    def import_paths(self, text: str, now: datetime) -> Result:
+        plans = paths.parse(text)
+        if not plans:
+            return Result("مسیری توش پیدا نکردم. زیر «#مسیر:» و «#هدف:» قدم‌ها رو خط به خط بنویس.", [])
+        added, lines = [], []
+        for p in plans:
+            for old in self.db.active_paths():  # a new path for a building replaces its old one
+                if old["building"] == p.building:
+                    for s in self.db.path_steps(old["id"]):
+                        if s.status in ("open", "queued"):
+                            self.db.update_task(s.id, status="dropped", next_nudge_at=None)
+                    self.db.close_path(old["id"], now)
+            goal = p.goal or p.steps[-1]
+            path_id = self.db.add_path(p.building, goal, now)
+            for i, step in enumerate(p.steps):
+                if i == 0:
+                    added.append(self.add(step, p.building, now=now, path_id=path_id, step_order=i))
+                else:
+                    self.db.add_task(step, p.building, "today", path_id=path_id, step_order=i,
+                                     status="queued", now=now)
+            b = BUILDINGS[p.building]
+            lines.append(f"{b.emoji} {b.name}: {goal} ({len(p.steps)} قدم)\n    قدم اول: {p.steps[0]}")
+        head = f"🧭 {GUIDE}: مسیر{'ها' if len(plans) > 1 else ''} ثبت شد."
+        tail = "هر بار فقط قدم بعدی میاد توی کارهای امروز. تیکش که بزنی، بعدی رو خودم میارم."
+        return Result(f"{head}\n\n" + "\n".join(lines) + f"\n\n{tail}", added)
+
+    def path_progress(self, path_id: int) -> tuple[int, int, Task | None]:
+        """Steps done, steps in all, and the step up next (open, or the first still waiting)."""
+        steps = self.db.path_steps(path_id)
+        done = sum(1 for s in steps if s.status == "done")
+        up = next((s for s in steps if s.status == "open"), None) or \
+            next((s for s in steps if s.status == "queued"), None)
+        return done, len(steps), up
+
+    def open_step(self, step: Task, now: datetime) -> None:
+        self.db.update_task(step.id, status="open", board="today", due_date=self.local(now).date().isoformat())
+        nudge = self.first_nudge(self.db.get_task(step.id), now)
+        if nudge:
+            self.db.update_task(step.id, next_nudge_at=nudge)
+        self.db.log(step.id, "path_next", now=now)
+
+    def next_on_path(self, task: Task, now: datetime) -> str:
+        """A step is done (or dropped): the next one comes into today's work. Returns the guide's words."""
+        path = self.db.get_path(task.path_id)
+        if path is None or not path["active"]:
+            return ""
+        done, total, up = self.path_progress(path["id"])
+        if up is None:
+            self.db.close_path(path["id"], now)
+            self.db.log(task.id, "path_done", now=now, path=path["id"])
+            return f"🧭 {GUIDE}: مسیر «{path['goal']}» تموم شد 🎉\nبه هدف رسیدی؟ مسیر بعدیش رو با هم بنویسیم."
+        if up.status == "queued":
+            self.open_step(up, now)
+        return f"🧭 {GUIDE}: خوبه. قدم بعدی ({done + 1}/{total}):\n{up.title}\nبرو سراغش."
+
+    def step_back(self, task: Task) -> None:
+        """Undoing a step: the step it opened goes back to waiting, and a finished path opens again."""
+        path = self.db.get_path(task.path_id)
+        if path is None:
+            return
+        if not path["active"]:
+            self.db.conn.execute("UPDATE paths SET active=1, done_at=NULL WHERE id=?", (path["id"],))
+            self.db.conn.commit()
+        for s in self.db.path_steps(path["id"]):
+            if s.id != task.id and s.status == "open" and (s.step_order or 0) > (task.step_order or 0) \
+                    and not s.postpone_count:
+                self.db.update_task(s.id, status="queued", next_nudge_at=None)
+
+    def path_idle_days(self, path, now: datetime) -> int:
+        times = [parse_iso(s.done_at) for s in self.db.path_steps(path["id"]) if s.done_at]
+        last = max(times + [parse_iso(path["created_at"])])
+        return (self.local(now).date() - self.local(last).date()).days
+
+    def paths_state(self, now: datetime) -> list[dict]:
+        out = []
+        for p in self.db.active_paths():
+            done, total, up = self.path_progress(p["id"])
+            out.append({"id": p["id"], "building": p["building"], "goal": p["goal"], "done": done, "total": total,
+                        "next": up.title if up else None, "next_id": up.id if up and up.status == "open" else None,
+                        "idle": self.path_idle_days(p, now)})
+        return out
+
+    def guide_say(self, now: datetime) -> list[str]:
+        """What the guide says when the Mini App opens: the stalled path first, else the one closest to its goal."""
+        items = [p for p in self.paths_state(now) if p["next"]]
+        if not items:
+            return ["هنوز هیچ پروژه‌ای مسیر نداره. هدف یکی‌شون رو بگو تا قدم‌هاش رو با هم بچینیم."]
+        stalled = [p for p in items if p["idle"] >= STALL_DAYS]
+        if stalled:
+            p = max(stalled, key=lambda p: p["idle"])
+            return [f"{p['idle']} روزه «{p['goal']}» تکون نخورده.", f"فقط ۱۰ دقیقه شروعش کن: {p['next']}"]
+        p = max(items, key=lambda p: p["done"] / p["total"])
+        return [f"امروز از هر مسیر فقط یه قدم.", f"«{p['goal']}» ({p['done']}/{p['total']}): {p['next']}"]
+
+    def guide_brief(self, now: datetime) -> str:
+        lines = []
+        for p in self.paths_state(now):
+            if not p["next"]:
+                continue
+            b = BUILDINGS.get(p["building"])
+            lines.append(f"{b.emoji if b else '🧭'} {p['goal']} ({p['done']}/{p['total']})\n    قدم بعدی: {p['next']}")
+        return f"🧭 {GUIDE}: امروز از هر مسیر فقط یه قدم.\n" + "\n".join(lines) if lines else ""
+
+    def guide_followups(self, now: datetime) -> list[Outgoing]:
+        """Once a day after the first check-in: a path that hasn't moved for days gets one small push."""
+        local = self.local(now)
+        slot = self.cfg.checkin_times[0] if self.cfg.checkin_times else time(13, 0)
+        key = f"guide:{local.date()}"
+        if local.time() < slot or self.db.get_state(key):
+            return []
+        self.db.set_state(key, "1")
+        if self.at_local(local.date(), slot) + timedelta(hours=3) < now:
+            return []  # the bot was off at that time; no late burst
+        out = []
+        for p in sorted(self.paths_state(now), key=lambda p: -p["idle"]):
+            if p["idle"] < STALL_DAYS or not p["next_id"]:
+                continue
+            step = self.db.get_task(p["next_id"])
+            out.append(Outgoing(
+                f"🧭 {GUIDE}: {p['idle']} روزه «{p['goal']}» تکون نخورده.\n"
+                f"لازم نیست کامل باشه. فقط ۱۰ دقیقه شروعش کن:\n{step.title}",
+                task_id=step.id, stuck=step.postpone_count >= STUCK_AFTER,
+            ))
+        return out[:2]

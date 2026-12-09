@@ -591,3 +591,58 @@ def test_a_reel_keeps_its_full_multiline_script():
     assert (old.script, old.prep) == ("شات قدیمی", "دیوار")
     assert [a.title for a in plan.tasks] == ["پیام به مربی"]
     assert "سناریو:" in pipeline.prompt("کراکس", full.day, full.day)
+
+
+PATH_TEXT = """#مسیر: کار تکنسینی
+#هدف: ۵ دندانپزشکی مشتری ثابت
+۱. لیست ۲۰ کلینیک اطراف
+۲. به ۵ تاشون زنگ بزن
+3) برای ۲ تاشون وقت سرویس بذار
+"""
+
+
+def test_a_path_shows_one_step_at_a_time_and_done_brings_the_next(city):
+    from ocity import paths
+    assert paths.is_path_plan(PATH_TEXT)
+    result = city.import_paths(PATH_TEXT, at(2, 9))
+    assert "۵ دندانپزشکی" in result.reply and len(result.added) == 1
+    first = result.added[0]
+    assert first.building == "technician" and first.title == "لیست ۲۰ کلینیک اطراف"
+    titles = [t.title for t in city.db.open_tasks()]
+    assert "به ۵ تاشون زنگ بزن" not in titles  # later steps wait
+    step = city.done(first.id, at(2, 10)).next_step
+    assert "یار" in step and "(2/3)" in step and "زنگ بزن" in step
+    second = [t for t in city.db.open_tasks() if t.title == "به ۵ تاشون زنگ بزن"][0]
+    assert second.due_date == "2026-11-02" and second.board == "today"
+    assert "یار" in city.morning_brief(at(3, 8)) and "زنگ بزن" in city.morning_brief(at(3, 8))
+    city.done(second.id, at(3, 10))
+    last = [t for t in city.db.open_tasks() if t.path_id][0]
+    assert "تموم شد" in city.done(last.id, at(3, 11)).next_step
+    assert city.db.active_paths() == []
+
+
+def test_undo_split_and_drop_on_a_path(city):
+    first = city.import_paths(PATH_TEXT, at(2, 9)).added[0]
+    city.done(first.id, at(2, 10))
+    city.undo(first.id, at(2, 11))
+    assert [t.title for t in city.db.open_tasks() if t.path_id] == ["لیست ۲۰ کلینیک اطراف"]
+    small = city.split(first.id, "فقط ۵ کلینیک", at(2, 12))
+    assert small.path_id == first.path_id
+    assert [t.title for t in city.db.open_tasks() if t.path_id] == [small.title]
+    assert "لیست ۲۰ کلینیک" in city.done(small.id, at(2, 13)).next_step  # the big one comes right after
+    big = city.db.get_task(first.id)
+    assert big.status == "open"
+    assert "زنگ بزن" in city.drop(big.id, at(2, 14))
+
+
+def test_a_new_path_replaces_the_old_one_and_a_stalled_path_gets_a_push(city):
+    city.import_paths(PATH_TEXT, at(2, 9))
+    city.import_paths("#مسیر: تکنسینی\n#هدف: هدف تازه\n- قدم تازه\n- قدم دوم", at(2, 9))
+    assert [p["goal"] for p in city.db.active_paths()] == ["هدف تازه"]
+    assert [t.title for t in city.db.open_tasks() if t.path_id] == ["قدم تازه"]
+    slot = city.cfg.checkin_times[0]
+    msgs = [m for m in city.tick(at(6, slot.hour, slot.minute)) if "تکون نخورده" in m.text]
+    assert len(msgs) == 1 and msgs[0].task_id
+    state = city.city_state(at(6, 15))
+    assert state["paths"][0]["next"] == "قدم تازه" and state["guide"]["name"] == "یار"
+    assert "تکون نخورده" in state["guide"]["say"][0]
