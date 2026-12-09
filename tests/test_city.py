@@ -611,10 +611,10 @@ def test_a_path_shows_one_step_at_a_time_and_done_brings_the_next(city):
     titles = [t.title for t in city.db.open_tasks()]
     assert "به ۵ تاشون زنگ بزن" not in titles  # later steps wait
     step = city.done(first.id, at(2, 10)).next_step
-    assert "یار" in step and "(2/3)" in step and "زنگ بزن" in step
+    assert "هی او" in step and "(2/3)" in step and "زنگ بزن" in step
     second = [t for t in city.db.open_tasks() if t.title == "به ۵ تاشون زنگ بزن"][0]
     assert second.due_date == "2026-11-02" and second.board == "today"
-    assert "یار" in city.morning_brief(at(3, 8)) and "زنگ بزن" in city.morning_brief(at(3, 8))
+    assert "هی او" in city.morning_brief(at(3, 8)) and "زنگ بزن" in city.morning_brief(at(3, 8))
     city.done(second.id, at(3, 10))
     last = [t for t in city.db.open_tasks() if t.path_id][0]
     assert "تموم شد" in city.done(last.id, at(3, 11)).next_step
@@ -644,5 +644,5 @@ def test_a_new_path_replaces_the_old_one_and_a_stalled_path_gets_a_push(city):
     msgs = [m for m in city.tick(at(6, slot.hour, slot.minute)) if "تکون نخورده" in m.text]
     assert len(msgs) == 1 and msgs[0].task_id
     state = city.city_state(at(6, 15))
-    assert state["paths"][0]["next"] == "قدم تازه" and state["guide"]["name"] == "یار"
+    assert state["paths"][0]["next"] == "قدم تازه" and state["guide"]["name"] == "هی او"
     assert "تکون نخورده" in state["guide"]["say"][0]
