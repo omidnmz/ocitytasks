@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS missions (
     ends_at TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS paths (
+    id INTEGER PRIMARY KEY,
+    building TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    done_at TEXT
+);
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -98,6 +106,7 @@ class Task:
     created_at: str
     done_at: str | None
     brand: str | None = None  # the business a content or marketing task is for (a building key)
+    path_id: int | None = None  # a step of a project's path; its later steps wait as status 'queued'
 
 
 class DB:
@@ -108,7 +117,8 @@ class DB:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(tasks)")}
-        for column, kind in (("notes", "TEXT"), ("link_id", "INTEGER"), ("brand", "TEXT")):
+        for column, kind in (("notes", "TEXT"), ("link_id", "INTEGER"), ("brand", "TEXT"),
+                             ("path_id", "INTEGER")):
             if column not in columns:  # databases created by an older version
                 self.conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
         self.conn.commit()
@@ -145,17 +155,19 @@ class DB:
         notes: str | None = None,
         link_id: int | None = None,
         brand: str | None = None,
+        path_id: int | None = None,
+        status: str = "open",
         now: datetime | None = None,
     ) -> Task:
         now = now or utcnow()
         cur = self.conn.execute(
             "INSERT INTO tasks(title, building, board, priority, kind, due_date, due_time, "
-            "next_nudge_at, estimate_min, delegated, mission_id, step_order, notes, link_id, brand, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "next_nudge_at, estimate_min, delegated, mission_id, step_order, notes, link_id, brand, path_id, "
+            "status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 title, building, board, priority, kind, due_date, due_time,
                 iso(next_nudge_at), estimate_min, int(delegated), mission_id,
-                step_order, notes, link_id, brand, iso(now),
+                step_order, notes, link_id, brand, path_id, status, iso(now),
             ),
         )
         self.conn.commit()
@@ -266,4 +278,29 @@ class DB:
 
     def close_mission(self, mission_id: int) -> None:
         self.conn.execute("UPDATE missions SET active=0 WHERE id=?", (mission_id,))
+        self.conn.commit()
+
+    # --- paths -----------------------------------------------------------
+    def add_path(self, building: str, goal: str, now: datetime) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO paths(building, goal, created_at) VALUES(?,?,?)", (building, goal, iso(now))
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_path(self, path_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM paths WHERE id=?", (path_id,)).fetchone()
+
+    def active_paths(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM paths WHERE active=1 ORDER BY id").fetchall()
+
+    def path_steps(self, path_id: int) -> list[Task]:
+        """Every step of a path, done, open and queued, in order."""
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE path_id=? AND status != 'dropped' ORDER BY step_order, id", (path_id,)
+        ).fetchall()
+        return [Task(**dict(r)) for r in rows]
+
+    def close_path(self, path_id: int, now: datetime) -> None:
+        self.conn.execute("UPDATE paths SET active=0, done_at=? WHERE id=?", (iso(now), path_id))
         self.conn.commit()

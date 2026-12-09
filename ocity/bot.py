@@ -26,7 +26,7 @@ from telegram.ext import (
 )
 
 from . import config as config_mod
-from . import learning, pipeline
+from . import learning, paths, pipeline
 from .ai import make_ai
 from .buildings import BUILDINGS, label
 from .capture import guess_building
@@ -97,6 +97,7 @@ COMMANDS = [
     BotCommand("today", "گزارش کامل امروز"),
     BotCommand("all", "همه کارهای باز"),
     BotCommand("plan", "برنامه مارکتینگ هفته"),
+    BotCommand("path", "مسیر پروژه‌ها و قدم بعدی"),
     BotCommand("city", "وضعیت شهر"),
     BotCommand("profile", "روال کاری من"),
     BotCommand("menu", "نشون دادن منو"),
@@ -236,6 +237,7 @@ class Bot:
         self.city = CityHall(self.db, cfg, make_ai(cfg.anthropic_api_key, cfg.claude_model))
         self.menu_markup = make_menu(cfg.webapp_url)
         self.awaiting_plan = False
+        self.awaiting_path = False  # /path was pressed: the next message is a project's path
         self.awaiting_when: int | None = None  # task waiting for a typed reminder time
         self.awaiting_split: int | None = None  # stuck task waiting for its first small step
         self.asking_when: set[int] = set()  # tasks whose building picker should lead to the time question
@@ -323,6 +325,20 @@ class Bot:
             await self.import_plan(update, body)
         else:
             await self.plan_prompt(update, ctx)
+
+    async def path(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """The paths and their next steps; with text after /path, that text is a new path."""
+        if not self.is_owner(update):
+            return
+        body = update.message.text.partition(" ")[2].strip()
+        if body:
+            await update.message.reply_text(self.city.import_paths(body, now_utc()).reply)
+            return
+        brief = self.city.guide_brief(now_utc())
+        if brief:
+            await update.message.reply_text(brief)
+        self.awaiting_path = True
+        await update.message.reply_text(paths.TEMPLATE)
 
     async def plan_prompt(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self.is_owner(update):
@@ -421,7 +437,13 @@ class Bot:
         }
         if message in menu:
             self.awaiting_when = self.awaiting_split = None
+            self.awaiting_path = False
             await menu[message](update, ctx)
+            return
+        if self.awaiting_path or paths.is_path_plan(message):
+            self.awaiting_path = False
+            result = self.city.import_paths(message, now_utc())
+            await update.message.reply_text(result.reply)
             return
         if self.awaiting_plan or pipeline.is_marketing_plan(message):
             self.awaiting_plan = False
@@ -431,7 +453,9 @@ class Bot:
             task_id, self.awaiting_split = self.awaiting_split, None
             step = self.city.split(task_id, message, now_utc())
             await update.message.reply_text(
-                f"✂️ قدم اول ثبت شد: {step.title}\nکار بزرگ رفت توی در حال ساخت.\n\n{REMIND_QUESTION}",
+                f"✂️ قدم اول ثبت شد: {step.title}\n"
+                + ("کار بزرگ درست بعدش توی مسیر منتظره." if step.path_id else "کار بزرگ رفت توی در حال ساخت.")
+                + f"\n\n{REMIND_QUESTION}",
                 reply_markup=remind_keyboard(step.id),
             )
             self.awaiting_when = step.id
@@ -542,7 +566,7 @@ class Bot:
             await query.answer("یه طبقه اضافه شد 🏗")
             await query.message.reply_text(
                 f"✅ {task.title}\n{label(task.building)} یه طبقه بالاتر رفت."
-                + (f"\n🏛 {step}" if step else "") + "\nچقدر طول کشید؟",
+                + (f"\n{step}" if step else "") + "\nچقدر طول کشید؟",
                 reply_markup=duration_keyboard(task_id, city_button(self.cfg.webapp_url, task.building)),
             )
         elif action == "s":
@@ -596,9 +620,10 @@ class Bot:
                 f"«{task.title}»\nاولین قدم ۱۵ دقیقه‌ای‌ش چیه؟ همینجا بنویس، مثلاً «فقط لیست کلینیک‌ها رو باز کنم»."
             )
         elif action == "r":
-            self.city.drop(task_id, now)
+            step = self.city.drop(task_id, now)
             await query.answer("حذف شد")
-            await query.edit_message_text(f"{query.message.text}\n\n🗑 حذف شد. یه بار از ذهنت هم برداشتیمش.")
+            await query.edit_message_text(f"{query.message.text}\n\n🗑 حذف شد. یه بار از ذهنت هم برداشتیمش."
+                                          + (f"\n\n{step}" if step else ""))
         elif action == "m":
             minutes = int(rest[0])
             if minutes:
@@ -725,6 +750,7 @@ def main() -> None:
     app.add_handler(CommandHandler("city", bot.city_cmd))
     app.add_handler(CommandHandler("profile", bot.profile))
     app.add_handler(CommandHandler("plan", bot.plan))
+    app.add_handler(CommandHandler("path", bot.path))
     app.add_handler(CommandHandler("sprint", bot.sprint))
     app.add_handler(CommandHandler("script", bot.script))
     app.add_handler(CommandHandler("del", bot.delete))

@@ -176,7 +176,7 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
             if task.status != "done":
                 step = city.done(task_id, now).next_step
                 if step:
-                    message += f"\n🏛 {step}"
+                    message += f"\n{step}"
         elif action == "snooze" and body.get("option") in SNOOZE_OPTIONS:
             when = city.snooze(task_id, body["option"], now)
             message = f"⏰ دوباره می‌پرسم: {city.local(when):%H:%M}"
@@ -189,8 +189,8 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
             city.block(task_id, now)
             message = "🧱 رفت توی در انتظار"
         elif action == "drop":
-            city.drop(task_id, now)
-            message = "🗑 حذف شد"
+            step = city.drop(task_id, now)
+            message = "🗑 حذف شد" + (f"\n{step}" if step else "")
         elif action == "undo":
             if city.undo(task_id, now) is None:
                 return web.json_response({"error": "not undoable"}, status=400)
