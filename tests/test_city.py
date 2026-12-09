@@ -660,3 +660,11 @@ def test_one_building_at_a_time_gets_a_lay_out_your_path_task(city):
     city.drop(nxt[0].id, at(2, 10))  # not now: the next building's turn
     after = [t for t in city.db.open_tasks() if t.kind == "path_setup"]
     assert len(after) == 1 and after[0].building not in ("technician", nxt[0].building)
+
+
+def test_path_setup_is_high_priority_and_crocs_comes_right_after_technician(city):
+    city.seed(at(2, 8))
+    setup = [t for t in city.db.open_tasks() if t.kind == "path_setup"][0]
+    assert setup.priority == "high" and city.today_tasks(at(2, 9))[0].id == setup.id
+    city.create_path("technician", "هدف", ["قدم"], at(2, 9))
+    assert [t.building for t in city.db.open_tasks() if t.kind == "path_setup"] == ["retail"]

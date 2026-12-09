@@ -1044,7 +1044,12 @@ function drawWizard() {
     if (!steps.length) return toast("حداقل یه قدم لازمه.");
     try {
       const r = await api("/api/path", { building: W.b, goal: W.goal, steps });
-      celebrate(); toast(r.message); closeSheet(); W = null; await load();
+      celebrate(); toast(r.message); W = null; await load();
+      if (!r.next) return closeSheet();
+      const G = (S.guide && S.guide.name) || "هی او", nb = bmap()[r.next.building] || { emoji: "🧭" };
+      choose(`${nb.emoji} حالا نوبت «${esc(r.next.name)}»`, [["go", "🧭 بریم بچینیمش"], ["later", "⏰ بعداً"]],
+        (v) => { if (v === "go") pathWizard(r.next.building); },
+        `<div class="hint" style="margin-bottom:10px">${esc(G)}: تا ذهنت گرمه، مسیر بعدی رو هم بچینیم.</div>`);
     } catch (e) { toast("ثبت نشد، دوباره امتحان کن."); }
   };
 }
