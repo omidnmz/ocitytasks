@@ -262,6 +262,14 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
             "next": {"building": nxt.building, "name": BUILDINGS[nxt.building].name} if nxt else None,
         })
 
+    started = now_utc()
+
+    async def health(request: web.Request) -> web.Response:
+        """For the watchdog on the server: 200 while the minute tick is running (or just started), else 503."""
+        now = now_utc()
+        ok = city.alive(now) or (now - started).total_seconds() < 180
+        return web.Response(text="ok" if ok else "stale", status=200 if ok else 503)
+
     async def set_time(request: web.Request) -> web.Response:
         body = await request.json()
         kind, at = str(body.get("kind", "")), str(body.get("at", ""))
@@ -277,6 +285,7 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
     app.router.add_get("/", index)
     app.router.add_static("/img", STATIC / "img")
     app.router.add_get("/api/state", state)
+    app.router.add_get("/health", health)
     app.router.add_post("/api/task", add_task)
     app.router.add_post("/api/task/{id:\\d+}/{action}", task_action)
     app.router.add_post("/api/building", add_building)
