@@ -189,6 +189,11 @@ def done_keyboard(task_ids: list[int]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def report_button(webapp_url: str, report_id: int) -> InlineKeyboardButton:
+    """Opens City Hall in the Mini App on this report."""
+    return InlineKeyboardButton("📜 گزارش توی تالار شهر", web_app=WebAppInfo(url=f"{webapp_url}/?r={report_id}"))
+
+
 STAGE_START = {"filming": "🎬 شروع فیلم‌برداری", "editing": "✂️ شروع تدوین"}
 STAGE_WORK = {"filming": "فیلم‌برداری", "editing": "تدوین", "publish": "انتشار"}
 
@@ -667,11 +672,26 @@ class Bot:
         except Exception:
             log.exception("tick failed")
             return
+        pointed: set[int] = set()  # reports already announced with a button to City Hall
         for m in messages:
+            report = self.cfg.webapp_url and m.report_id
             if m.postcard:
-                await self.send_postcard(ctx.bot, chat_id, m.text)
+                caption = f"{m.text}\n\n{m.notice}" if report and m.notice else m.text
+                await self.send_postcard(ctx.bot, chat_id, caption, m.report_id if report else None)
+                if report:
+                    pointed.add(m.report_id)
+                continue
+            if report and m.report_id in pointed:
                 continue
             markup = None
+            if report:
+                pointed.add(m.report_id)
+                rows = [[report_button(self.cfg.webapp_url, m.report_id)]]
+                if m.done_buttons:
+                    rows += done_keyboard([t.id for t in m.done_buttons]).inline_keyboard
+                await ctx.bot.send_message(chat_id, m.notice or "📜 گزارش تازه توی تالار شهره.",
+                                           reply_markup=InlineKeyboardMarkup(rows))
+                continue
             if m.task_id:
                 markup = stuck_keyboard(m.task_id) if m.stuck else task_keyboard(m.task_id)
             elif m.done_buttons:
@@ -681,7 +701,7 @@ class Bot:
             await ctx.bot.send_message(chat_id, m.text, reply_markup=markup)
 
 
-    async def send_postcard(self, bot, chat_id: int, caption: str) -> None:
+    async def send_postcard(self, bot, chat_id: int, caption: str, report_id: int | None = None) -> None:
         """The morning picture of the city, with a button that opens it; text only if it can't be drawn."""
         now = now_utc()
         floors, dark = self.city.floors(), self.city.dark_days(now)
@@ -689,7 +709,10 @@ class Bot:
             {"key": k, "floors": n, "dark": dark.get(k, 0) >= 3} for k, n in floors.items()
         ])
         see = city_button(self.cfg.webapp_url, text="🏙 باز کردن شهر")
-        markup = InlineKeyboardMarkup([[see]]) if see else None
+        rows = [[see]] if see else []
+        if see and report_id:
+            rows.insert(0, [report_button(self.cfg.webapp_url, report_id)])
+        markup = InlineKeyboardMarkup(rows) if rows else None
         try:
             if picture:
                 await bot.send_photo(chat_id, picture, caption=caption, reply_markup=markup)

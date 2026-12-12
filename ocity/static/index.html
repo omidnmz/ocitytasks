@@ -97,6 +97,20 @@
   .path .pc { font-size: 12px; color: var(--muted); font-weight: 700; }
   .path.stall .pn { color: var(--danger); }
   .wiz .guide { margin-top: 4px; box-shadow: none; }
+
+  /* City Hall's reports: the morning and evening briefs */
+  .news { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; padding: 10px 12px; border-radius: 14px; cursor: pointer;
+    background: linear-gradient(135deg, rgba(212,163,115,.2), rgba(245,158,11,.14)); border: 1px solid rgba(212,163,115,.45);
+    font-size: 13.5px; font-weight: 700; }
+  .news .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+  .news span { flex: 1; }
+  .rep { background: var(--card2); border-radius: 14px; margin: 8px 0; padding: 0 12px; border-inline-start: 4px solid #d4a373; }
+  .rep summary { list-style: none; cursor: pointer; padding: 10px 0; font-size: 13.5px; font-weight: 700; display: flex; gap: 6px; }
+  .rep summary::-webkit-details-marker { display: none; }
+  .rep summary small { color: var(--muted); font-weight: 400; margin-inline-start: auto; }
+  .rep .rt { white-space: pre-line; font-size: 13.5px; line-height: 1.7; padding-bottom: 12px; }
+  .rep.hl { animation: hl 2.4s ease-out; }
+  @keyframes hl { from { box-shadow: 0 0 0 3px #f59e0b; } to { box-shadow: 0 0 0 0 transparent; } }
   .wiz textarea { min-height: 70px; margin-top: 10px; }
   .wiz .chain { margin: 12px 0 4px; display: grid; gap: 6px; }
   .wiz .ln { display: flex; gap: 8px; align-items: center; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 13.5px; }
@@ -254,6 +268,7 @@
   <section class="view on" id="v-city">
     <div class="hero" id="hero"></div>
     <div id="guide"></div>
+    <div id="news"></div>
     <div class="dchips" id="dchips"></div>
     <div id="dpanel"></div>
     <div class="stats" id="stats"></div>
@@ -361,6 +376,9 @@ async function load() {
     return;
   }
   render();
+  // opened from a «report in City Hall» button: open City Hall on that report
+  const rep = new URLSearchParams(location.search).get("r");
+  if (rep) { history.replaceState(null, "", location.pathname); openBuilding("cityhall", +rep); }
   // opened from a «see it in the city» button: fly to that building and make its new floor glow
   const want = new URLSearchParams(location.search).get("b"), b = want && S.buildings.find((x) => x.key === want);
   if (b) {
@@ -392,7 +410,7 @@ function render() {
     <div><div class="v">${fa(S.lights.lit)}/${fa(S.lights.total)}</div><div class="k">روشن امروز</div></div></div>`;
   $("stats").innerHTML = stats.join("");
   $("note").textContent = fa(S.streak_line);
-  drawCity(); drawGuide(); drawFocus(); drawBuildings(); drawToday(); drawChips();
+  drawCity(); drawGuide(); drawNews(); drawFocus(); drawBuildings(); drawToday(); drawChips();
   const badge = $("today-badge"), late = S.today.length;
   badge.hidden = !late; badge.textContent = fa(late);
 }
@@ -1174,11 +1192,12 @@ function editBuilding(key) {
   };
 }
 
-function openBuilding(key) {
+function openBuilding(key, reportId) {
   const b = bmap()[key];
   if (tg) tg.HapticFeedback.selectionChanged();
   const P = (S.paths || []).filter((p) => p.building === key && p.next);
-  sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` + stageCard(b) +
+  sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` +
+    (key === "cityhall" ? reportsBox(reportId) : "") + stageCard(b) +
     (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>`
       : `<button class="b wide" id="lay-path">🧭 مسیر این ساختمون رو بچین</button>`) +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
@@ -1188,9 +1207,43 @@ function openBuilding(key) {
   bindCards($("sheet"));
   if (key === "media") bindMedia();
   if (key === "marketing") bindMarketing();
+  if (key === "cityhall") seenReports(reportId);
   $("edit-here").onclick = () => editBuilding(key);
   if ($("lay-path")) $("lay-path").onclick = () => pathWizard(key);
   $("add-here").onclick = () => { closeSheet(); pick.building = key; drawChips(); show("add"); $("text").focus(); };
+}
+
+/* ---------- City Hall's reports: every morning and evening brief, kept here ---------- */
+const REP_KIND = { morning: "☀️ گزارش صبح", evening: "🌙 جمع‌بندی شب" };
+const WEEKDAY = ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"];
+function repDay(d) {
+  if (d === S.date) return "امروز";
+  const t = new Date(S.date + "T12:00"), x = new Date(d + "T12:00");
+  if ((t - x) / 864e5 === 1) return "دیروز";
+  return `${WEEKDAY[x.getDay()]} ${shortDay(d)}`;
+}
+function lastSeenReport() { try { return +(localStorage.getItem("seenReport") || 0); } catch (e) { return 0; } }
+function seenReports() {
+  const R = S.reports || [];
+  if (R.length) { try { localStorage.setItem("seenReport", String(R[0].id)); } catch (e) {} }
+  drawNews();
+  const hl = $("sheet").querySelector(".rep.hl");
+  if (hl) setTimeout(() => hl.scrollIntoView({ block: "start", behavior: "smooth" }), 250);
+}
+function reportsBox(openId) {
+  const R = S.reports || [];
+  if (!R.length) return `<h2>📜 گزارش‌ها</h2><div class="empty">گزارش صبح و شب از فردا اینجا جمع می‌شه.</div>`;
+  const want = openId && R.some((r) => r.id === openId) ? openId : R[0].id;
+  return `<h2>📜 گزارش‌ها</h2>` + R.map((r) => `<details class="rep${r.id === openId ? " hl" : ""}"${r.id === want ? " open" : ""}>
+    <summary>${REP_KIND[r.kind] || "📜 گزارش"}<small>${repDay(r.day)}</small></summary>
+    <div class="rt">${esc(fa(r.text))}</div></details>`).join("");
+}
+function drawNews() {
+  const R = S.reports || [], el = $("news");
+  if (!el) return;
+  const fresh = R.length && R[0].id > lastSeenReport() && R[0].day >= S.date ? R[0] : null;
+  el.innerHTML = fresh ? `<div class="news"><i class="dot"></i><span>📜 ${REP_KIND[fresh.kind] || "گزارش تازه"} توی تالار شهر منتظرته</span>›</div>` : "";
+  if (fresh) el.firstChild.onclick = () => openBuilding("cityhall", fresh.id);
 }
 
 /* ---------- Media Hub: the production line ---------- */

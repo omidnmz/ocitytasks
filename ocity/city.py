@@ -79,6 +79,8 @@ class Outgoing:
     done_buttons: list[Task] = field(default_factory=list)  # one ✅ per task
     start_kind: str | None = None  # a «start filming / editing» button for this station of the content line
     postcard: bool = False  # the morning picture of the city: sent as a photo with an «open the city» button
+    report_id: int | None = None  # this text is kept as a report in City Hall; with the Mini App, point there
+    notice: str = ""  # with the Mini App: the short line sent instead of the report's full text
 
 
 @dataclass
@@ -894,10 +896,13 @@ class CityHall:
 
         if local.time() >= self.cfg.morning_time and self.db.get_state("last_morning") != today:
             self.db.set_state("last_morning", today)
-            out.append(Outgoing(self.postcard_line(now), postcard=True))
-            out.append(Outgoing(self.morning_brief(now)))
+            brief = [self.morning_brief(now)]
             if local.weekday() == self.cfg.review_day:
-                out.append(Outgoing(self.weekly_review(now)))
+                brief.append(self.weekly_review(now))
+            rid = self.db.add_report("morning", today, "\n\n".join(brief), now)
+            notice = "📜 گزارش صبح توی تالار شهر منتظرته."
+            out.append(Outgoing(self.postcard_line(now), postcard=True, report_id=rid, notice=notice))
+            out.extend(Outgoing(text, report_id=rid) for text in brief)
             out.extend(self.weekly_cycle(now))
             out.extend(self.todays_scripts(now))
 
@@ -917,7 +922,10 @@ class CityHall:
         if local.time() >= self.cfg.evening_time and self.db.get_state("last_evening") != today:
             self.db.set_state("last_evening", today)
             carried = self.carry_over(now)
-            out.append(Outgoing(self.evening_wrap(now, carried), done_buttons=carried[:6]))
+            wrap = self.evening_wrap(now, carried)
+            rid = self.db.add_report("evening", today, wrap, now)
+            out.append(Outgoing(wrap, done_buttons=carried[:6], report_id=rid,
+                                notice=self.evening_notice(now, carried)))
         return out
 
     # --- staying up -------------------------------------------------------
@@ -1198,6 +1206,19 @@ class CityHall:
             lines += [f"#{t.id} {BUILDINGS[t.building].emoji} {t.title}" for t in carried[:6]]
         return "\n".join(lines)
 
+    def evening_notice(self, now: datetime, carried: list[Task]) -> str:
+        """The short evening line in Telegram; the full wrap waits in City Hall."""
+        start = self.at_local(self.local(now).date(), time(0, 0))
+        done = self.db.done_between(start, now + timedelta(seconds=1))
+        lines = [f"🌙 امروز {len(done)} طبقه ساخته شد. جمع‌بندی کامل توی تالار شهره."]
+        if carried:
+            lines += ["", f"این‌ها رفت برای فردا ({len(carried)}). اگه یکی‌ش انجام شده، تیکش رو بزن:"]
+            lines += [f"#{t.id} {BUILDINGS[t.building].emoji} {t.title}" for t in carried[:6]]
+        return "\n".join(lines)
+
+    def reports_state(self) -> list[dict]:
+        return [{"id": r["id"], "kind": r["kind"], "day": r["day"], "text": r["text"]} for r in self.db.reports()]
+
     # --- views -----------------------------------------------------------
     def city_view(self, now: datetime) -> str:
         floors = self.floors()
@@ -1412,6 +1433,7 @@ class CityHall:
             "date": today,
             "history": self.history(now),
             "paths": self.paths_state(now),
+            "reports": self.reports_state(),
             "guide": {"name": GUIDE, "say": self.guide_say(now)},
         }
 

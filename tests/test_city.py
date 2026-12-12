@@ -677,3 +677,16 @@ def test_after_a_long_gap_the_guide_says_the_city_was_off(city):
     back = [m for m in city.tick(at(2, 14, 1)) if "خاموش بود" in m.text]
     assert len(back) == 1 and "۵ ساعت" not in back[0].text and "5 ساعت" in back[0].text
     assert not city.alive(at(2, 14, 10))
+
+
+def test_morning_and_evening_are_kept_as_reports_in_city_hall(city):
+    task = city.add("woocommerce update", "retail", now=at(2, 9))
+    morning = city.tick(at(2, 10, 30))
+    card = next(m for m in morning if m.postcard)
+    brief = next(m for m in morning if m.report_id and not m.postcard)
+    assert card.report_id and card.report_id == brief.report_id and "تالار شهر" in card.notice
+    evening = next(m for m in city.tick(at(2, 23, 0)) if m.report_id and not m.postcard)
+    assert "تالار شهر" in evening.notice and task.title in evening.notice
+    reports = city.city_state(at(2, 23, 1))["reports"]
+    assert [r["kind"] for r in reports] == ["evening", "morning"]
+    assert reports[1]["text"] == brief.text and reports[0]["day"] == "2026-11-02"
