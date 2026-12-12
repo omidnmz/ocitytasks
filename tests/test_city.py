@@ -668,3 +668,16 @@ def test_path_setup_is_high_priority_and_crocs_comes_right_after_technician(city
     assert setup.priority == "high" and city.today_tasks(at(2, 9))[0].id == setup.id
     city.create_path("technician", "هدف", ["قدم"], at(2, 9))
     assert [t.building for t in city.db.open_tasks() if t.kind == "path_setup"] == ["retail"]
+
+
+def test_morning_and_evening_are_kept_as_reports_in_city_hall(city):
+    task = city.add("woocommerce update", "retail", now=at(2, 9))
+    morning = city.tick(at(2, 10, 30))
+    card = next(m for m in morning if m.postcard)
+    brief = next(m for m in morning if m.report_id and not m.postcard)
+    assert card.report_id and card.report_id == brief.report_id and "تالار شهر" in card.notice
+    evening = next(m for m in city.tick(at(2, 23, 0)) if m.report_id and not m.postcard)
+    assert "تالار شهر" in evening.notice and task.title in evening.notice
+    reports = city.city_state(at(2, 23, 1))["reports"]
+    assert [r["kind"] for r in reports] == ["evening", "morning"]
+    assert reports[1]["text"] == brief.text and reports[0]["day"] == "2026-11-02"

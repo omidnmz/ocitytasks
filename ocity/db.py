@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS paths (
     created_at TEXT NOT NULL,
     done_at TEXT
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -279,6 +286,17 @@ class DB:
     def close_mission(self, mission_id: int) -> None:
         self.conn.execute("UPDATE missions SET active=0 WHERE id=?", (mission_id,))
         self.conn.commit()
+
+    # --- reports: the morning and evening briefs, kept in City Hall --------
+    def add_report(self, kind: str, day: str, text: str, now: datetime) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO reports(kind, day, text, created_at) VALUES(?,?,?,?)", (kind, day, text, iso(now))
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def reports(self, limit: int = 14) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM reports ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
     # --- paths -----------------------------------------------------------
     def add_path(self, building: str, goal: str, now: datetime) -> int:
