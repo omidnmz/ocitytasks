@@ -32,6 +32,7 @@ BUILDINGS: dict[str, Building] = {
         Building("retail", "کراکس منیجمنت", "👟", ("retailos", "media", "marketing"), "downtown", 10),
         Building("technician", "کار تکنسینی", "🦷", ("techos", "knowledge"), "downtown", 4),
         Building("tradebot", "ترید بات", "📈", (), "downtown", 3),
+        Building("motion", "موشن گرافیک", "🎞", ("media", "marketing"), "downtown"),
         Building("smarto", "SmartO", "🤖", ("retailos", "techos", "fitness", "marketing", "media"), "tech", 7),
         Building("retailos", "Retail OS", "🛒", ("smarto", "retail"), "tech"),
         Building("techos", "Technician OS", "🔧", ("smarto", "technician", "knowledge"), "tech"),
@@ -85,4 +86,21 @@ STARTER_TASKS = [
     ("پیام به تسترهای Fitness OS و گرفتن بازخورد", "fitness", "construction", "normal"),
     ("گزارش روز اول تست ترید بات با حساب واقعی", "tradebot", "today", "normal"),
     ("لیست کلینیک‌های دندانپزشکی برای پیگیری هفتگی", "technician", "construction", "high"),
+]
+
+
+# The motion graphics services: a running income source, its path to steady monthly clients,
+# and the leads already open. Seeded once; amounts are rough starting points the Mayor can change.
+MOTION_GOAL = "درآمد ماهانه ثابت از خدمات موشن گرافیک"
+MOTION_STEPS = [
+    "قیمت‌نامه با ۳ پکیج ماهانه (حدود ۲۰، ۳۰ و ۴۰ میلیون تومان) و قیمت تک‌کلیپ از حدود ۲ میلیون",
+    "برنامه پورسانت دوستان: ۱۵ تا ۲۰ درصد ماه اول هر مشتری که معرفی کنن، و متن پیامش",
+    "فرستادن پیام پورسانت به دوستانی که مشتری می‌شناسن",
+    "پکیج‌های تخصصی از نمونه‌کارهای موجود: املاک، طلافروشی، دکوراسیون داخلی",
+    "پیج نمونه‌کار: بهترین نمونه‌ی هر حوزه رو پین کن و توی بیو بنویس «سفارش از دایرکت»",
+]
+MOTION_LEADS = [
+    ("مشتری دکوراسیون داخلی (موشن)", "جلسه مشاوره و فرستادن پروپوزال"),
+    ("دوست املاکی (موشن)", "نشون دادن نمونه‌کار املاک و پیشنهاد پکیج"),
+    ("دوست طلافروش (موشن)", "نشون دادن نمونه‌کار طلافروشی و پیشنهاد پکیج"),
 ]

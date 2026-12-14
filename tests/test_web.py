@@ -102,7 +102,7 @@ def test_api_takes_a_marketing_plan_and_its_times():
         assert r.status == 200
         state = await (await client.get("/api/state", headers=h)).json()
         assert state["media"]["cards"][0]["stage"] == "filming" and state["media"]["times"]["filming"] == "10:00"
-        assert "lights" in state and len((await (await client.get("/api/prompts", headers=h)).json())["prompts"]) == 3
+        assert "lights" in state and len((await (await client.get("/api/prompts", headers=h)).json())["prompts"]) == 4
     run(check)
 
 

@@ -79,7 +79,7 @@ def test_seed_gives_each_brand_page_a_marketing_plan_task(city):
     city.seed(at(2, 9))
     city.seed(at(2, 9))  # idempotent
     plans = [t for t in city.db.open_tasks() if t.kind == "mkt_plan"]
-    assert sorted(t.brand for t in plans) == ["fitness", "retail", "smarto"]
+    assert sorted(t.brand for t in plans) == ["fitness", "motion", "retail", "smarto"]
     assert all(t.building == "marketing" for t in plans)
     assert not city.db.active_missions(at(2, 9))
 
@@ -237,9 +237,10 @@ def test_marketing_day_asks_for_each_brand_plan_until_it_arrives(city):
     msgs = city.tick(at(6, 10, 30))
     assert any("روز برنامه‌ریزی مارکتینگه" in m.text for m in msgs)
     prompts = [m for m in msgs if m.text.startswith("برنامه مارکتینگ هفته آینده")]
-    assert len(prompts) == 3 and "#برند:" in prompts[0].text
+    assert len(prompts) == 4 and "#برند:" in prompts[0].text
+    assert "پورسانت" in prompts[3].text
     assert any("هنوز برنامه مارکتینگ" in m.text for m in city.tick(at(7, 10, 30)))
-    for brand in ("کراکس", "SmartO", "Fitness OS"):
+    for brand in ("کراکس", "SmartO", "Fitness OS", "موشن گرافیک"):
         city.import_marketing_plan(f"#برند: {brand}\n[استوری]\n2026-11-08 | سلام | ", at(7, 11))
     assert not any("مارکتینگ" in m.text for m in city.tick(at(8, 10, 30)) if not m.postcard)
 
@@ -440,7 +441,7 @@ def test_marketing_plan_splits_into_stories_reels_and_tasks():
     kinds = [t.kind for t in r.added]
     assert kinds.count("story") == 3 and kinds.count("filming") == 2 and kinds.count("content_prep") == 1
     # the marketing tower's orders for these two brands are done and gave it floors
-    assert {t.brand for t in city.db.open_tasks() if t.kind == "mkt_plan"} == {"smarto"}
+    assert {t.brand for t in city.db.open_tasks() if t.kind == "mkt_plan"} == {"smarto", "motion"}
     assert city.floors()["marketing"] == 2
     # reels are filmed on Sunday the 15th (a day left for editing), the card waits on the line
     film = [t for t in r.added if t.kind == "filming"]

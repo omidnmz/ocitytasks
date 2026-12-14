@@ -14,8 +14,8 @@ from datetime import date, datetime, time, timedelta
 
 from . import capture, learning, loops, paths, pipeline
 from .ai import AI, ContentItem
-from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, STARTER_TASKS, configure,
-                        label)
+from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, MOTION_GOAL, MOTION_LEADS,
+                        MOTION_STEPS, STARTER_TASKS, configure, label)
 from .config import Config
 from .db import DB, Loop, Task, parse_iso
 from .paths import GUIDE, STALL_DAYS
@@ -261,6 +261,7 @@ class CityHall:
             )
         self.db.set_state("seeded", "1")
         self.seed_loops(now)
+        self.seed_motion(now)
         self.ensure_marketing_tasks(now)
         self.ensure_path_setup(now)
 
@@ -566,7 +567,7 @@ class CityHall:
                 continue
             meta = json.loads(self.db.get_state(f"plan:{key}") or "{}")
             out.append(pipeline.prompt(BUILDINGS[key].name, start, start + timedelta(days=6), meta.get("metric", ""),
-                                       pipeline.REEL_QUOTA.get(key, "۲ تا ۵")))
+                                       pipeline.REEL_QUOTA.get(key, "۲ تا ۵"), pipeline.MARKETING_FOCUS.get(key, "")))
         return out
 
     def import_marketing_plan(self, text: str, now: datetime) -> Result:
@@ -1336,6 +1337,17 @@ class CityHall:
         today = self.local(now).date().isoformat()
         for who, step, building in loops.SEEDS:
             self.db.add_loop(who, now, step=step, building=building, followup=today)
+
+    def seed_motion(self, now: datetime) -> None:
+        """Motion graphics services, once: its path to steady clients and its open leads."""
+        if self.db.get_state("motion_seeded") or "motion" not in BUILDINGS:
+            return
+        self.db.set_state("motion_seeded", "1")
+        if not any(p["building"] == "motion" for p in self.db.active_paths()):
+            self.create_path("motion", MOTION_GOAL, MOTION_STEPS, now)
+        followup = self.local(now).date() + timedelta(days=1)
+        for who, step in MOTION_LEADS:
+            self.add_loop(who, now, step=step, followup=followup, building="motion")
 
     def add_loop(self, who: str, now: datetime, *, step: str | None = None, amount: int | None = None,
                  paid: int | None = None, followup: date | None = None, building: str | None = None) -> Loop:

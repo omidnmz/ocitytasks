@@ -28,6 +28,9 @@ follows up on tasks at the right moment, and learns how you work.
   follow-up date), on a board in City Hall. On the follow-up day the bot reminds with ✅ closed / 📅 tomorrow / 3 days / a week.
   `/loops` lists them, `/loop who | amount | next step | when` adds one (`/loop 3 | | new step | Saturday` edits card 3),
   `/close 3` closes it. Amounts are optional and can be left out.
+- **Motion graphics services** (موشن گرافیک): its own downtown building, seeded once with a path to steady monthly
+  clients (price sheet with 3 packages, a friends' commission program and its message, niche packages, portfolio fixes)
+  and open-loop cards for the current leads. Its weekly marketing plan asks for income ideas like referral commissions.
 - **Buildings that run on their own**: the trading bot's light stays on while it runs (a switch in the building's edit sheet).
   `/ping tradebot` gives a secret link the bot can call every few minutes; once it does, the light follows those pings
   and City Hall warns if they stop for 30 minutes.

@@ -164,3 +164,18 @@ def test_ping_link_needs_its_secret():
             await client.close()
 
     asyncio.run(main())
+
+
+def test_motion_graphics_gets_its_building_path_and_leads_once(city):
+    from ocity.capture import guess_building
+    city.seed_motion(at(15, 9))
+    city.seed_motion(at(16, 9))
+    paths = [p for p in city.db.active_paths() if p["building"] == "motion"]
+    assert len(paths) == 1
+    steps = city.db.path_steps(paths[0]["id"])
+    assert len(steps) == 5 and steps[0].status == "open" and "پکیج" in steps[0].title
+    assert any("پورسانت" in s.title for s in steps)
+    leads = [lp for lp in city.db.open_loops() if lp.building == "motion"]
+    assert len(leads) == 3 and all(lp.amount is None for lp in leads)
+    assert guess_building("پیام پورسانت به علی") == "motion"
+    assert guess_building("تدوین ریل موشن") == "media"
