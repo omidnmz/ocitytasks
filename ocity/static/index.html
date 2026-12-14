@@ -123,6 +123,19 @@
   .wiz .hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.7; }
   .note { font-size: 12px; color: var(--muted); margin: 2px 4px 0; }
 
+  /* the first task of the day, and the open loops board */
+  .first-tag { font-size: 12px; color: #b45309; font-weight: 700; margin: -4px 4px 8px; }
+  .card.first { border: 2px solid #f59e0b; border-inline-start-width: 6px; box-shadow: 0 10px 28px rgba(245, 158, 11, .22); }
+  .card.first .t { font-size: 16px; }
+  .dim { opacity: .5; transition: opacity .2s; }
+  .dim:hover, .dim:focus-within { opacity: .85; }
+  .first-done { font-size: 13px; color: var(--ok); font-weight: 700; margin: 4px 4px 0; }
+  .loopbar { background: linear-gradient(135deg, rgba(16,185,129,.16), rgba(59,130,246,.12)); border-color: rgba(16,185,129,.4); }
+  .loop .step { font-size: 13.5px; margin-top: 6px; line-height: 1.7; }
+  .loop .step b { color: var(--muted); font-weight: 700; }
+  .loop .meta span.money { color: #047857; border-color: rgba(16,185,129,.35); background: rgba(16,185,129,.08); }
+  .loop .meta span.due { color: #b45309; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.1); }
+
   /* stage card */
   .stage { display: flex; gap: 12px; align-items: center; background: var(--card2); border-radius: 20px;
     padding: 12px; border: 1px solid var(--line); margin-bottom: 14px; }
@@ -269,6 +282,7 @@
     <div class="hero" id="hero"></div>
     <div id="guide"></div>
     <div id="news"></div>
+    <div id="loopbar"></div>
     <div class="dchips" id="dchips"></div>
     <div id="dpanel"></div>
     <div class="stats" id="stats"></div>
@@ -410,7 +424,7 @@ function render() {
     <div><div class="v">${fa(S.lights.lit)}/${fa(S.lights.total)}</div><div class="k">روشن امروز</div></div></div>`;
   $("stats").innerHTML = stats.join("");
   $("note").textContent = fa(S.streak_line);
-  drawCity(); drawGuide(); drawNews(); drawFocus(); drawBuildings(); drawToday(); drawChips();
+  drawCity(); drawGuide(); drawNews(); drawLoopBar(); drawFocus(); drawBuildings(); drawToday(); drawChips();
   const badge = $("today-badge"), late = S.today.length;
   badge.hidden = !late; badge.textContent = fa(late);
 }
@@ -1098,32 +1112,53 @@ function card(t, opts = {}) {
 }
 
 function bindCards(root) {
-  root.querySelectorAll(".card").forEach((c) => {
+  root.querySelectorAll(".card[data-id]").forEach((c) => {
     const id = +c.dataset.id;
     c.querySelectorAll("button").forEach((btn) => btn.onclick = () => cardAction(id, btn.dataset.a));
   });
 }
 
 function drawToday() {
-  const items = S.today;
-  $("today").innerHTML = `<h2>📌 کارهای امروز (${fa(items.length)})</h2>` +
-    (items.length ? items.map((t) => card(t)).join("")
-      : '<div class="empty"><b>🎉</b>امروز کاری نمونده.<br>یه ساختمون رو توی شهر انتخاب کن و قدم بعدیش رو بردار.</div>') +
+  const F = firstOn(), fc = firstCard();
+  const items = F && fc ? S.today.filter((t) => !(F.type === "task" && t.id === F.id)) : S.today;
+  const list = items.map((t) => card(t)).join("");
+  $("today").innerHTML = (F && fc
+      ? `<h2>🎯 کار اول امروز</h2><div class="first-tag">💰 ${esc(F.why)}</div>${fc}` +
+        (items.length ? `<h2>📌 بعد از کار اول (${fa(items.length)})</h2><div class="dim">${list}</div>` : "")
+      : `<h2>📌 کارهای امروز (${fa(S.today.length)})</h2>` + (S.first && S.first.done
+        ? `<div class="first-done">✅ کار اول امروز انجام شد: ${esc(S.first.title)}</div>` : "") +
+        (items.length ? list
+          : '<div class="empty"><b>🎉</b>امروز کاری نمونده.<br>یه ساختمون رو توی شهر انتخاب کن و قدم بعدیش رو بردار.</div>')) +
     `<div class="legend">${fa(esc(S.streak_line))}${S.buffer_line ? "<br>" + fa(esc(S.buffer_line)) : ""}</div>` +
     `<button class="b hist-btn" id="hist">🕘 تاریخچه</button>`;
   $("hist").onclick = showHistory;
-  bindCards($("today"));
+  bindCards($("today")); bindLoops($("today"));
 }
 
-/* ---------- the one task to do now ---------- */
+/* ---------- the one task to do now: today's first task, closest to money ---------- */
+const firstOn = () => S.first && !S.first.done ? S.first : null;
+function firstCard() {
+  const F = firstOn(); if (!F) return "";
+  if (F.type === "loop") { const L = (S.loops || []).find((x) => x.id === F.id); return L ? loopCard(L, true) : ""; }
+  const t = S.today.find((x) => x.id === F.id);
+  return t ? card(t).replace('class="card"', 'class="card first"') : "";
+}
 function drawFocus() {
-  const t = S.today[0];
-  $("focus").innerHTML = t
-    ? `<h2>🎯 کار مهم الان</h2>${card(t)}` + (S.today.length > 1
-      ? `<button class="b wide" id="see-today" style="margin-top:0">📌 ${fa(S.today.length - 1)} کار دیگه امروز</button>` : "")
-    : `<h2>🎯 کار مهم الان</h2><div class="card"><div class="t">امروز کاری نمونده 🎉</div>
-       <div class="meta">یه ساختمون رو انتخاب کن و قدم بعدیش رو بردار.</div></div>`;
-  bindCards($("focus"));
+  const F = firstOn(), fc = firstCard();
+  if (F && fc) {
+    const rest = S.today.filter((t) => !(F.type === "task" && t.id === F.id)).length;
+    $("focus").innerHTML = `<h2>🎯 کار اول امروز</h2><div class="first-tag">💰 ${esc(F.why)} • تا این تموم نشده، بقیه صبر می‌کنن</div>${fc}` +
+      (rest ? `<button class="b wide dim" id="see-today" style="margin-top:0">📌 ${fa(rest)} کار دیگه، بعد از این</button>` : "");
+  } else {
+    const t = S.today[0];
+    const done = S.first && S.first.done ? `<div class="first-done">✅ کار اول امروز انجام شد: ${esc(S.first.title)}</div>` : "";
+    $("focus").innerHTML = t
+      ? `<h2>🎯 کار مهم الان</h2>${done}${card(t)}` + (S.today.length > 1
+        ? `<button class="b wide" id="see-today" style="margin-top:0">📌 ${fa(S.today.length - 1)} کار دیگه امروز</button>` : "")
+      : `<h2>🎯 کار مهم الان</h2>${done}<div class="card"><div class="t">امروز کاری نمونده 🎉</div>
+         <div class="meta">یه ساختمون رو انتخاب کن و قدم بعدیش رو بردار.</div></div>`;
+  }
+  bindCards($("focus")); bindLoops($("focus"));
   if ($("see-today")) $("see-today").onclick = () => show("today");
 }
 
@@ -1133,6 +1168,7 @@ function browHTML(b) {
   const pct = st.next ? ((b.floors - STAGES[st.i][0]) / (st.next[0] - STAGES[st.i][0])) * 100 : 100;
   const bits = [b.floors ? `${st.name}، ${floors(b.floors)}` : "زمین خالی", b.open ? `${fa(b.open)} کار باز` : "بدون کار باز"];
   if (b.overdue) bits.push(`<span class="late">⚠️ ${fa(b.overdue)} عقب‌افتاده</span>`);
+  if (b.running) bits.unshift(b.alive ? "💡 روشن، داره کار می‌کنه" : `<span class="late">⚠️ خبری ازش نیست</span>`);
   return `<div class="brow" data-k="${b.key}" style="--bc:${color(b.key)}">
     <div class="bem">${b.emoji}</div>
     <div class="bi"><div class="bn"><span>${esc(b.name)}</span>${b.priority ? "⭐" : ""}</div>
@@ -1162,7 +1198,7 @@ function drawBuildings() {
 
 function editBuilding(key) {
   const b = key ? bmap()[key] : { name: "", emoji: "🏢", priority: false, district: focusD || "tech" };
-  let emoji = b.emoji, prio = b.priority, district = b.district;
+  let emoji = b.emoji, prio = b.priority, district = b.district, run = !!b.running;
   const list = EMOJIS.includes(emoji) ? EMOJIS : [emoji, ...EMOJIS];
   sheet(`<h3>${key ? "✏️ ویرایش ساختمون" : "＋ ساختمون جدید"}</h3>
     <label class="f">اسم</label><input class="in" id="e-name" maxlength="30" value="${esc(b.name)}" placeholder="مثلاً: فروشگاه دوم">
@@ -1172,6 +1208,8 @@ function editBuilding(key) {
       `<button class="chip ${d.key === district ? "on" : ""}" data-d="${d.key}">${d.emoji} ${esc(d.name)}</button>`).join("")}</div>
     <div class="toggle" id="e-prio"><div>⭐ اولویت‌دار<small>اول لیست و پیام صبح میاد</small></div>
       <div class="switch ${prio ? "on" : ""}"></div></div>
+    ${key ? `<div class="toggle" id="e-run" style="margin-top:8px"><div>💡 خودش کار می‌کنه<small>مثل ربات ترید: تا وقتی روشنه، چراغش روشنه</small></div>
+      <div class="switch ${run ? "on" : ""}"></div></div>` : ""}
     <button class="b main wide" id="e-save">${key ? "ذخیره" : "ساختن ساختمون"}</button>`);
   $("e-emoji").querySelectorAll(".chip").forEach((c) => c.onclick = () => {
     emoji = c.dataset.e; $("e-emoji").querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === c));
@@ -1180,12 +1218,13 @@ function editBuilding(key) {
     district = c.dataset.d; $("e-dist").querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === c));
   });
   $("e-prio").onclick = () => { prio = !prio; $("e-prio").querySelector(".switch").classList.toggle("on", prio); };
+  if ($("e-run")) $("e-run").onclick = () => { run = !run; $("e-run").querySelector(".switch").classList.toggle("on", run); };
   if (!key) setTimeout(() => $("e-name").focus(), 300);
   $("e-save").onclick = async () => {
     const name = $("e-name").value.trim();
     if (!name) return toast("یه اسم براش بنویس.");
     try {
-      const r = await api(key ? `/api/building/${key}` : "/api/building", { name, emoji, priority: prio, district });
+      const r = await api(key ? `/api/building/${key}` : "/api/building", key ? { name, emoji, priority: prio, district, running: run } : { name, emoji, priority: prio, district });
       if (tg) tg.HapticFeedback.notificationOccurred("success");
       toast(r.message); closeSheet(); await load();
     } catch (e) { toast("ذخیره نشد، دوباره امتحان کن."); }
@@ -1197,7 +1236,7 @@ function openBuilding(key, reportId) {
   if (tg) tg.HapticFeedback.selectionChanged();
   const P = (S.paths || []).filter((p) => p.building === key && p.next);
   sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` +
-    (key === "cityhall" ? reportsBox(reportId) : "") + stageCard(b) +
+    (key === "cityhall" ? loopsBox() + reportsBox(reportId) : "") + stageCard(b) +
     (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>`
       : `<button class="b wide" id="lay-path">🧭 مسیر این ساختمون رو بچین</button>`) +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
@@ -1207,10 +1246,89 @@ function openBuilding(key, reportId) {
   bindCards($("sheet"));
   if (key === "media") bindMedia();
   if (key === "marketing") bindMarketing();
-  if (key === "cityhall") seenReports(reportId);
+  if (key === "cityhall") { seenReports(reportId); bindLoops($("sheet")); }
   $("edit-here").onclick = () => editBuilding(key);
   if ($("lay-path")) $("lay-path").onclick = () => pathWizard(key);
   $("add-here").onclick = () => { closeSheet(); pick.building = key; drawChips(); show("add"); $("text").focus(); };
+}
+
+/* ---------- open loops: money owed and things waiting on someone ---------- */
+function loopDay(d) {
+  if (!d) return "";
+  if (d === S.date) return "امروز";
+  const t = new Date(S.date + "T12:00"), x = new Date(d + "T12:00"), n = Math.round((x - t) / 864e5);
+  if (n === 1) return "فردا";
+  if (n > 1 && n < 7) return WEEKDAY[x.getDay()];
+  return shortDay(d);
+}
+function loopCard(L, first) {
+  const b = bmap()[L.building] || { emoji: "📂" };
+  const meta = [`<span>${b.emoji} پرونده #${fa(L.id)}</span>`];
+  if (L.amount_text) meta.push(`<span class="money">💰 ${fa(L.left_text ? "مونده " + L.left_text : L.amount_text)}</span>`);
+  else if (L.paid_text) meta.push(`<span class="money">💰 گرفته ${fa(L.paid_text)}</span>`);
+  if (L.followup) meta.push(L.late ? `<span class="late">⏰ پیگیری ${loopDay(L.followup)}</span>`
+    : `<span class="${L.due ? "due" : ""}">📅 پیگیری ${loopDay(L.followup)}</span>`);
+  return `<div class="card loop${first ? " first" : ""}" data-loop="${L.id}" style="--bc:${L.late ? "var(--danger)" : "#10b981"}">
+    <div class="t">${esc(L.who)}</div>
+    ${L.step ? `<div class="step"><b>قدم بعدی:</b> ${esc(L.step)}</div>` : ""}
+    <div class="meta">${meta.join("")}</div>
+    <div class="acts">
+      <button class="b main" data-l="close">✅ بسته شد</button>
+      <button class="b" data-l="later">📅 پیگیری شد، بعداً</button>
+      <button class="b" data-l="edit">✏️</button>
+    </div></div>`;
+}
+function loopsBox() {
+  const L = S.loops || [];
+  return `<h2>📂 پرونده‌های باز (${fa(L.length)})</h2>` +
+    (L.length ? L.map((x) => loopCard(x)).join("") : '<div class="empty">پرونده بازی نداری 🎉</div>') +
+    `<button class="b wide" id="new-loop" style="margin-bottom:8px">＋ پرونده تازه</button>`;
+}
+function drawLoopBar() {
+  const L = S.loops || [], el = $("loopbar");
+  if (!el) return;
+  const due = L.filter((x) => x.due).length;
+  el.innerHTML = L.length ? `<div class="news loopbar">${due ? '<i class="dot"></i>' : ""}<span>📂 ${fa(L.length)} پرونده باز` +
+    (due ? `، ${fa(due)} تا پیگیری امروز` : "") + `</span>›</div>` : "";
+  if (L.length) el.firstChild.onclick = () => openBuilding("cityhall");
+}
+function bindLoops(root) {
+  root.querySelectorAll("[data-l]").forEach((btn) => btn.onclick = () => {
+    const id = +btn.closest("[data-loop]").dataset.loop, a = btn.dataset.l;
+    if (a === "close") return loopAct(id, "close");
+    if (a === "later") return choose("پیگیری بعدی کی؟", [["1", "فردا"], ["3", "۳ روز دیگه"], ["7", "یه هفته دیگه"]],
+      (v) => loopAct(id, "later", { days: +v }));
+    editLoop(id);
+  });
+  const add = root.querySelector("#new-loop");
+  if (add) add.onclick = () => editLoop(null);
+}
+async function loopAct(id, action, body) {
+  try {
+    const r = await api(`/api/loop/${id}/${action}`, body || {});
+    if (action === "close") { celebrate(); if (tg) tg.HapticFeedback.notificationOccurred("success"); }
+    toast(r.message); closeSheet(); await load();
+  } catch (e) { toast("نشد، دوباره امتحان کن."); }
+}
+function editLoop(id) {
+  const L = id ? (S.loops || []).find((x) => x.id === id) : { who: "", step: "", amount_text: "", paid_text: "", followup: "" };
+  const plain = (t) => (t || "").replace(" تومان", "");
+  sheet(`<h3>${id ? "✏️ پرونده #" + fa(id) : "＋ پرونده تازه"}</h3>
+    <label class="f">کی / چی</label><input class="in" id="l-who" maxlength="120" value="${esc(L.who)}" placeholder="مثلاً: مشتری کیش">
+    <label class="f">قدم بعدی</label><input class="in" id="l-step" maxlength="300" value="${esc(L.step || "")}" placeholder="مثلاً: پیام برای باقی‌مونده">
+    <label class="f">مبلغ کل (اختیاری)</label><input class="in" id="l-amount" value="${esc(plain(L.amount_text))}" placeholder="خالی بمونه یعنی بدون عدد؛ مثلاً ۸ میلیون">
+    <label class="f">گرفته تا حالا (اختیاری)</label><input class="in" id="l-paid" value="${esc(plain(L.paid_text))}" placeholder="مثلاً ۳ میلیون">
+    <label class="f">روز پیگیری</label><input class="in" id="l-when" type="date" value="${esc(L.followup || "")}">
+    <button class="b main wide" id="l-save" style="margin-top:14px">${id ? "ذخیره" : "باز کردن پرونده"}</button>`);
+  $("l-save").onclick = async () => {
+    const body = { who: $("l-who").value.trim(), step: $("l-step").value.trim(), amount: $("l-amount").value.trim(),
+      paid: $("l-paid").value.trim(), followup: $("l-when").value };
+    if (!body.who) return toast("بنویس پرونده‌ی کیه.");
+    try {
+      const r = await api(id ? `/api/loop/${id}/edit` : "/api/loop", body);
+      toast(r.message); closeSheet(); await load();
+    } catch (e) { toast("ذخیره نشد، دوباره امتحان کن."); }
+  };
 }
 
 /* ---------- City Hall's reports: every morning and evening brief, kept here ---------- */

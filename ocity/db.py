@@ -70,6 +70,20 @@ CREATE TABLE IF NOT EXISTS reports (
     text TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS loops (
+    id INTEGER PRIMARY KEY,
+    who TEXT NOT NULL,
+    step TEXT,                                  -- the next step
+    amount INTEGER,                             -- tomans, optional
+    paid INTEGER,                               -- tomans already received, optional
+    followup TEXT,                              -- local date to follow up
+    building TEXT NOT NULL DEFAULT 'retail',
+    status TEXT NOT NULL DEFAULT 'open',        -- open | closed
+    reminded_on TEXT,                           -- local date the bot last reminded
+    touched_on TEXT,                            -- local date it was last followed up
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -87,6 +101,28 @@ def iso(dt: datetime | None) -> str | None:
 
 def parse_iso(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+@dataclass
+class Loop:
+    """An open loop: money owed, or a thing left half done with someone else."""
+    id: int
+    who: str
+    step: str | None
+    amount: int | None
+    paid: int | None
+    followup: str | None
+    building: str
+    status: str
+    reminded_on: str | None
+    touched_on: str | None
+    created_at: str
+    closed_at: str | None
+
+    @property
+    def left(self) -> int | None:
+        """What is still owed, when the amount is known."""
+        return self.amount - (self.paid or 0) if self.amount else None
 
 
 @dataclass
@@ -322,3 +358,34 @@ class DB:
     def close_path(self, path_id: int, now: datetime) -> None:
         self.conn.execute("UPDATE paths SET active=0, done_at=? WHERE id=?", (iso(now), path_id))
         self.conn.commit()
+
+    # --- open loops: receivables and things waiting on someone -----------
+    LOOP_FIELDS = ("who", "step", "amount", "paid", "followup", "building", "status", "reminded_on", "touched_on",
+                   "closed_at")
+
+    def add_loop(self, who: str, now: datetime, **fields) -> Loop:
+        fields = {k: v for k, v in fields.items() if k in self.LOOP_FIELDS}
+        cols = ["who", "created_at", *fields]
+        cur = self.conn.execute(
+            f"INSERT INTO loops({', '.join(cols)}) VALUES({', '.join('?' * len(cols))})",
+            (who, iso(now), *fields.values()),
+        )
+        self.conn.commit()
+        return self.get_loop(cur.lastrowid)
+
+    def get_loop(self, loop_id: int) -> Loop | None:
+        row = self.conn.execute("SELECT * FROM loops WHERE id=?", (loop_id,)).fetchone()
+        return Loop(**dict(row)) if row else None
+
+    def update_loop(self, loop_id: int, **fields) -> None:
+        fields = {k: v for k, v in fields.items() if k in self.LOOP_FIELDS}
+        if fields:
+            cols = ", ".join(f"{k}=?" for k in fields)
+            self.conn.execute(f"UPDATE loops SET {cols} WHERE id=?", (*fields.values(), loop_id))
+            self.conn.commit()
+
+    def open_loops(self) -> list[Loop]:
+        rows = self.conn.execute(
+            "SELECT * FROM loops WHERE status='open' ORDER BY followup IS NULL, followup, id"
+        ).fetchall()
+        return [Loop(**dict(r)) for r in rows]

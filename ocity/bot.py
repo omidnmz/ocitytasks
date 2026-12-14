@@ -26,7 +26,7 @@ from telegram.ext import (
 )
 
 from . import config as config_mod
-from . import learning, paths, pipeline
+from . import learning, loops, paths, pipeline
 from .ai import make_ai
 from .buildings import BUILDINGS, label
 from .capture import guess_building
@@ -54,6 +54,9 @@ HELP = """🏛 شهرداری OCity
 /city وضعیت شهر و طبقه‌ها
 /profile چیزهایی که از روال کارت یاد گرفتم
 /plan متن آماده برای چت مارکتینگ هر برند، و گرفتن برنامه‌شون
+/loops پرونده‌های باز (طلب‌ها و کارهای منتظر بقیه)
+/loop کی | مبلغ | قدم بعدی | کی، یه پرونده تازه (مبلغ اختیاریه)
+/close 3 بستن پرونده شماره ۳
 /script 12 سناریوی کار شماره ۱۲
 /del 12 پاک کردن کار شماره ۱۲
 
@@ -98,6 +101,7 @@ COMMANDS = [
     BotCommand("all", "همه کارهای باز"),
     BotCommand("plan", "برنامه مارکتینگ هفته"),
     BotCommand("path", "مسیر پروژه‌ها و قدم بعدی"),
+    BotCommand("loops", "پرونده‌های باز و طلب‌ها"),
     BotCommand("city", "وضعیت شهر"),
     BotCommand("profile", "روال کاری من"),
     BotCommand("menu", "نشون دادن منو"),
@@ -187,6 +191,15 @@ def done_keyboard(task_ids: list[int]) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(f"✅ #{i}", callback_data=f"d:{i}") for i in task_ids[j:j + 3]]
             for j in range(0, len(task_ids), 3)]
     return InlineKeyboardMarkup(rows)
+
+
+def loop_keyboard(loop_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ بسته شد", callback_data=f"L:{loop_id}:close"),
+         InlineKeyboardButton("📅 فردا", callback_data=f"L:{loop_id}:1")],
+        [InlineKeyboardButton("📅 ۳ روز دیگه", callback_data=f"L:{loop_id}:3"),
+         InlineKeyboardButton("📅 یه هفته", callback_data=f"L:{loop_id}:7")],
+    ])
 
 
 def report_button(webapp_url: str, report_id: int) -> InlineKeyboardButton:
@@ -297,8 +310,14 @@ class Bot:
 
     async def tasks(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if self.is_owner(update):
-            text, items = self.city.today_view(now_utc())
-            await update.message.reply_text(text, reply_markup=today_keyboard(items) if items else None)
+            now = now_utc()
+            text, items = self.city.today_view(now)
+            markup = today_keyboard(items) if items else None
+            first = self.city.first_task(now)
+            if first and first["type"] == "loop" and not first["done"]:
+                row = [InlineKeyboardButton(f"🎯 {first['title'][:40]}", callback_data=f"L:{first['id']}:open")]
+                markup = InlineKeyboardMarkup([row, *(markup.inline_keyboard if markup else [])])
+            await update.message.reply_text(text, reply_markup=markup)
 
     async def all_tasks(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self.is_owner(update):
@@ -344,6 +363,72 @@ class Bot:
             await update.message.reply_text(brief)
         self.awaiting_path = True
         await update.message.reply_text(paths.TEMPLATE)
+
+    async def loops_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """The open loops board; each card gets a button that opens it."""
+        if not self.is_owner(update):
+            return
+        items = self.db.open_loops()
+        rows = [[InlineKeyboardButton(f"📂 #{lp.id} {lp.who[:40]}", callback_data=f"L:{lp.id}:open")] for lp in items[:10]]
+        await update.message.reply_text(self.city.loops_view(now_utc())[:4000],
+                                        reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+
+    async def loop_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/loop who | amount | next step | when adds a card; /loop 3 | ... edits card 3."""
+        if not self.is_owner(update):
+            return
+        body = update.message.text.partition(" ")[2].strip()
+        if not body:
+            await update.message.reply_text(loops.HELP)
+            return
+        now = now_utc()
+        got = loops.parse_command(body, self.city.local(now).date())
+        if got.loop_id is not None:
+            fields = {k: v for k, v in (("who", got.who), ("step", got.step), ("followup", got.followup)) if v}
+            if got.amount_given:
+                fields["amount"] = got.amount
+            lp = self.city.edit_loop(got.loop_id, now, **fields)
+            if lp is None:
+                await update.message.reply_text(f"پرونده #{got.loop_id} پیدا نشد. لیست: /loops")
+                return
+            await update.message.reply_text("✏️ پرونده به‌روز شد.\n\n" + self.city.loop_text(lp, now),
+                                            reply_markup=loop_keyboard(lp.id))
+            return
+        if not got.who:
+            await update.message.reply_text(loops.HELP)
+            return
+        lp = self.city.add_loop(got.who, now, step=got.step, amount=got.amount, followup=got.followup)
+        await update.message.reply_text("📂 پرونده باز شد. روز پیگیری یادت میندازم.\n\n" + self.city.loop_text(lp, now),
+                                        reply_markup=loop_keyboard(lp.id))
+
+    async def ping_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """The link a running bot calls so its building's light stays on (/ping tradebot)."""
+        if not self.is_owner(update):
+            return
+        from .web import ping_secret
+        arg = update.message.text.partition(" ")[2].strip() or "tradebot"
+        key = paths.find_building(arg)
+        base = (self.cfg.site_url or self.cfg.webapp_url).rstrip("/")
+        if not base:
+            await update.message.reply_text("برای لینک پینگ، اول باید مینی‌اپ یا سایت شهر راه افتاده باشه (WEBAPP_URL).")
+            return
+        await update.message.reply_text(
+            f"💡 {label(key)}: تا وقتی روشنه، چراغش روشن می‌مونه.\n\n"
+            "اگه می‌خوای چراغ دقیقاً با خود ربات روشن و خاموش بشه، ربات هر چند دقیقه یه بار این لینک رو صدا بزنه:\n"
+            f"{base}/ping/{key}/{ping_secret(self.cfg.telegram_token, key)}\n\n"
+            "اگه ۳۰ دقیقه خبری نشه، چراغش خاموش می‌شه و بهت خبر می‌دم. این لینک رو جایی پخش نکن.")
+
+    async def close_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self.is_owner(update):
+            return
+        ids = [int(a.lstrip("#").translate(loops.PERSIAN_DIGITS)) for a in update.message.text.split()[1:]
+               if a.lstrip("#").translate(loops.PERSIAN_DIGITS).isdigit()]
+        closed = [lp for lp in (self.city.close_loop(i, now_utc()) for i in ids) if lp]
+        if closed:
+            await update.message.reply_text("✅ بسته شد: " + "، ".join(f"#{lp.id} {lp.who}" for lp in closed)
+                                            + "\nیه چیز کمتر توی ذهنت.")
+        else:
+            await update.message.reply_text("شماره پرونده رو بعد از دستور بنویس، مثلاً /close 3 (شماره‌ها توی /loops هست).")
 
     async def plan_prompt(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self.is_owner(update):
@@ -527,6 +612,9 @@ class Bot:
             ]
             await query.edit_message_reply_markup(InlineKeyboardMarkup(rows) if rows else None)
             return
+        if action == "L":
+            await self.loop_button(query, task_id, rest[0] if rest else "open")
+            return
         if action == "t":
             kind, at = rest[0], f"{rest[1][:2]}:{rest[1][2:]}"
             self.city.set_kind_time(kind, at)
@@ -639,6 +727,28 @@ class Bot:
                 if query.message.reply_markup else []
             await query.edit_message_reply_markup(InlineKeyboardMarkup(keep) if keep else None)
 
+    async def loop_button(self, query, loop_id: int, op: str) -> None:
+        now = now_utc()
+        lp = self.db.get_loop(loop_id)
+        if lp is None:
+            await query.answer("این پرونده پیدا نشد")
+            return
+        if op == "open":
+            await query.answer()
+            await query.message.reply_text(self.city.loop_text(lp, now),
+                                           reply_markup=loop_keyboard(lp.id) if lp.status == "open" else None)
+            return
+        if op == "close":
+            self.city.close_loop(loop_id, now)
+            await query.answer("بسته شد ✅")
+            await query.edit_message_text(f"{query.message.text}\n\n✅ پرونده بسته شد. یه چیز کمتر توی ذهنت.")
+            return
+        if op.isdigit():
+            lp = self.city.loop_later(loop_id, int(op), now)
+            await query.answer("باشه")
+            await query.edit_message_text(f"{query.message.text}\n\n📅 پیگیری بعدی: "
+                                          f"{self.city.loop_text(lp, now).splitlines()[-1].replace('📅 پیگیری: ', '')}")
+
     async def focus_next(self, message) -> None:
         """Filming or editing mode: one piece at a time with its script, then City Hall's wrap-up."""
         f = self.focus
@@ -692,7 +802,9 @@ class Bot:
                 await ctx.bot.send_message(chat_id, m.notice or "📜 گزارش تازه توی تالار شهره.",
                                            reply_markup=InlineKeyboardMarkup(rows))
                 continue
-            if m.task_id:
+            if m.loop_id:
+                markup = loop_keyboard(m.loop_id)
+            elif m.task_id:
                 markup = stuck_keyboard(m.task_id) if m.stuck else task_keyboard(m.task_id)
             elif m.done_buttons:
                 markup = done_keyboard([t.id for t in m.done_buttons])
@@ -733,6 +845,8 @@ def main() -> None:
     async def post_init(app: Application) -> None:
         nonlocal runner
         await app.bot.set_my_commands(COMMANDS)
+        if bot.owner_id():
+            bot.city.seed_loops(now_utc())  # the open loops the Mayor already had, once
         if cfg.webapp_url or cfg.site_url:
             from . import web  # aiohttp is only needed when the Mini App or the website is on
 
@@ -777,6 +891,10 @@ def main() -> None:
     app.add_handler(CommandHandler("sprint", bot.sprint))
     app.add_handler(CommandHandler("script", bot.script))
     app.add_handler(CommandHandler("del", bot.delete))
+    app.add_handler(CommandHandler("loops", bot.loops_cmd))
+    app.add_handler(CommandHandler("loop", bot.loop_cmd))
+    app.add_handler(CommandHandler("close", bot.close_cmd))
+    app.add_handler(CommandHandler("ping", bot.ping_cmd))
     app.add_handler(CommandHandler("logout", bot.logout))
     app.add_handler(CallbackQueryHandler(bot.button))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, bot.voice))
