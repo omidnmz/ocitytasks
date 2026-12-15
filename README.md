@@ -31,6 +31,10 @@ follows up on tasks at the right moment, and learns how you work.
 - **Motion graphics services** (موشن گرافیک): its own downtown building, seeded once with a path to steady monthly
   clients (price sheet with 3 packages, a friends' commission program and its message, niche packages, portfolio fixes)
   and open-loop cards for the current leads. Its weekly marketing plan asks for income ideas like referral commissions.
+- **مدیرت** (was SmartO, site مدیرت.ir): one tower of management panels per trade. Fitness OS is now its wing
+  «مدیرت · باشگاه»: drawn as part of the tower, its floors add to it and its tasks show inside it. Retail OS stays its own
+  building. Seeded once with a pilot path (3 to 5 acquaintances try it free, a 15-minute consultation with each, feedback
+  and a testimonial) and a «register the company» task (needed for SMS login and loans).
 - **Buildings that run on their own**: the trading bot's light stays on while it runs (a switch in the building's edit sheet).
   `/ping tradebot` gives a secret link the bot can call every few minutes; once it does, the light follows those pings
   and City Hall warns if they stop for 30 minutes.

@@ -229,7 +229,7 @@ def test_media_hub_comes_first_in_the_priority_list(city):
     city.add("buy domain", "smarto", "construction", now=at(2, 9))
     city.add("film size guide", "media", "construction", now=at(2, 9))
     digest = city.tasks_view(at(2, 10))
-    assert "1. 🎬 Media Hub" in digest and "2. 🤖 SmartO" in digest
+    assert "1. 🎬 Media Hub" in digest and "2. 🤖 مدیرت" in digest
 
 
 def test_marketing_day_asks_for_each_brand_plan_until_it_arrives(city):
@@ -530,7 +530,7 @@ def test_morning_postcard_says_what_grew_and_what_went_dark(city):
     card = [m for m in msgs if m.postcard]
     assert len(card) == 1
     assert "دیروز 2 طبقه به کراکس منیجمنت" in card[0].text
-    assert "Fitness OS 4 روزه خاموشه" in card[0].text
+    assert "مدیرت · باشگاه 4 روزه خاموشه" in card[0].text
     assert not [m for m in city.tick(at(6, 10, 31)) if m.postcard]
 
 

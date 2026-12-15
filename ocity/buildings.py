@@ -13,12 +13,13 @@ class Building:
     bridges: tuple[str, ...] = ()
     district: str = "tech"
     base: int = 0  # floors it already had before OCity started counting (a running business is not an empty lot)
+    wing_of: str = ""  # a wing of another building: drawn as part of that tower, its floors add to it
 
 
 # The city's districts, in the order the Mini App lists them.
 DISTRICTS: dict[str, tuple[str, str, str]] = {  # key -> (name, emoji, what lives there)
     "downtown": ("مرکز شهر", "💰", "درآمد امروز: کارهایی که همین الان پول می‌سازن"),
-    "tech": ("شهرک فناوری", "🚀", "درآمد فردا: SmartO و محصولاتش"),
+    "tech": ("شهرک فناوری", "🚀", "درآمد فردا: مدیرت و محصولاتش"),
     "support": ("منطقه پشتیبانی", "🛠", "به بقیه ساختمون‌ها خدمت می‌دن"),
     "center": ("میدون مرکزی", "🏛", "شهرداری، وصل به همه"),
     "personal": ("محله شخصی", "🏡", "زندگی، سلامتی، خانواده"),
@@ -33,10 +34,10 @@ BUILDINGS: dict[str, Building] = {
         Building("technician", "کار تکنسینی", "🦷", ("techos", "knowledge"), "downtown", 4),
         Building("tradebot", "ترید بات", "📈", (), "downtown", 3),
         Building("motion", "موشن گرافیک", "🎞", ("media", "marketing"), "downtown"),
-        Building("smarto", "SmartO", "🤖", ("retailos", "techos", "fitness", "marketing", "media"), "tech", 7),
+        Building("smarto", "مدیرت", "🤖", ("retailos", "techos", "fitness", "marketing", "media"), "tech", 7),
         Building("retailos", "Retail OS", "🛒", ("smarto", "retail"), "tech"),
         Building("techos", "Technician OS", "🔧", ("smarto", "technician", "knowledge"), "tech"),
-        Building("fitness", "Fitness OS", "💪", ("smarto", "marketing", "media"), "tech", 5),
+        Building("fitness", "مدیرت · باشگاه", "💪", ("smarto", "marketing", "media"), "tech", 5, "smarto"),
         Building("media", "Media Hub", "🎬", ("marketing", "retail", "smarto", "fitness"), "support"),
         Building("marketing", "برج مارکتینگ", "📣", ("media", "smarto", "fitness", "retail"), "support"),
         Building("knowledge", "دانش دوره‌ها", "📚", ("technician", "techos"), "support"),
@@ -58,7 +59,8 @@ def configure(settings: dict[str, dict]) -> None:
         name = (s.get("name") or (base.name if base else key)).strip()
         emoji = (s.get("emoji") or (base.emoji if base else "🏢")).strip()
         district = s.get("district") if s.get("district") in DISTRICTS else (base.district if base else "tech")
-        BUILDINGS[key] = Building(key, name, emoji, base.bridges if base else (), district, base.base if base else 0)
+        BUILDINGS[key] = Building(key, name, emoji, base.bridges if base else (), district, base.base if base else 0,
+                                  base.wing_of if base else "")
 
 
 def label(key: str) -> str:
@@ -104,3 +106,14 @@ MOTION_LEADS = [
     ("دوست املاکی (موشن)", "نشون دادن نمونه‌کار املاک و پیشنهاد پکیج"),
     ("دوست طلافروش (موشن)", "نشون دادن نمونه‌کار طلافروشی و پیشنهاد پکیج"),
 ]
+
+# مدیرت (was SmartO): management panels for each trade; Fitness OS is one of its wings.
+MODIRAT_GOAL = "پنل‌های مدیرت دست ۳ تا ۵ کاربر واقعی از صنف‌ها، با بازخورد و رضایت‌نامه"
+MODIRAT_STEPS = [
+    "لیست ۳ تا ۵ نفر از آشناها توی صنف‌های مدیرت (مثلاً باشگاه) برای تست رایگان",
+    "پیام دعوت به تست رایگانِ یه‌ماهه (زمان‌دار) برای این آدم‌ها",
+    "جلسه مشاوره ۱۵ دقیقه‌ای رایگان با هر نفر، برای فهمیدن دردهاش",
+    "راه انداختن پنل برای هر نفر و یه هفته بعد گرفتن بازخورد",
+    "آپدیت پنل از روی بازخوردها و گرفتن رضایت‌نامه برای سایت",
+]
+MODIRAT_COMPANY = "ثبت شرکت برای مدیرت: مدارک، هزینه و زمانش رو بپرس (لازمه برای ورود با پیامک و گرفتن وام)"
