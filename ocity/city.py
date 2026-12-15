@@ -14,8 +14,8 @@ from datetime import date, datetime, time, timedelta
 
 from . import capture, learning, loops, paths, pipeline
 from .ai import AI, ContentItem
-from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, MOTION_GOAL, MOTION_LEADS,
-                        MOTION_STEPS, STARTER_TASKS, configure, label)
+from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, MODIRAT_COMPANY, MODIRAT_GOAL,
+                        MODIRAT_STEPS, MOTION_GOAL, MOTION_LEADS, MOTION_STEPS, STARTER_TASKS, configure, label)
 from .config import Config
 from .db import DB, Loop, Task, parse_iso
 from .paths import GUIDE, STALL_DAYS
@@ -262,6 +262,7 @@ class CityHall:
         self.db.set_state("seeded", "1")
         self.seed_loops(now)
         self.seed_motion(now)
+        self.seed_modirat(now)
         self.ensure_marketing_tasks(now)
         self.ensure_path_setup(now)
 
@@ -1349,6 +1350,15 @@ class CityHall:
         for who, step in MOTION_LEADS:
             self.add_loop(who, now, step=step, followup=followup, building="motion")
 
+    def seed_modirat(self, now: datetime) -> None:
+        """SmartO became مدیرت, once: its pilot path (unless one was laid out already) and the company registration."""
+        if self.db.get_state("modirat_seeded") or "smarto" not in BUILDINGS:
+            return
+        self.db.set_state("modirat_seeded", "1")
+        if not any(p["building"] == "smarto" for p in self.db.active_paths()):
+            self.create_path("smarto", MODIRAT_GOAL, MODIRAT_STEPS, now)
+        self.db.add_task(MODIRAT_COMPANY, "smarto", "construction", priority="high", now=now)
+
     def add_loop(self, who: str, now: datetime, *, step: str | None = None, amount: int | None = None,
                  paid: int | None = None, followup: date | None = None, building: str | None = None) -> Loop:
         if building not in BUILDINGS:
@@ -1640,9 +1650,16 @@ class CityHall:
             mine = [t for t in open_ if t.building == key and t.board != "pipeline"]
             mine.sort(key=lambda t: (t.board == "waiting", t.mission_id is None, t.step_order or 0,
                                      t.due_date or "9999", t.id))
+            wings = [k for k, w in BUILDINGS.items() if w.wing_of == key]
+            if wings:  # a tower shows its wings' work too, and grows with them
+                mine += [t for t in open_ if t.building in wings and t.board != "pipeline"]
+                mine.sort(key=lambda t: (t.board == "waiting", t.mission_id is None, t.step_order or 0,
+                                         t.due_date or "9999", t.id))
             buildings.append({
-                "key": key, "name": b.name, "emoji": b.emoji, "floors": floors.get(key, 0),
+                "key": key, "name": b.name, "emoji": b.emoji,
+                "floors": floors.get(key, 0) + sum(floors.get(k, 0) for k in wings),
                 "built": built.get(key, 0), "base": b.base, "district": b.district,
+                "wing_of": b.wing_of if b.wing_of in BUILDINGS else "", "wings": wings,
                 "bridges": [k for k in b.bridges if k in BUILDINGS],
                 "open": len(mine), "overdue": sum(1 for t in mine if task_json(t)["overdue"]),
                 "priority": key in self.cfg.building_priority,

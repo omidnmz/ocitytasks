@@ -124,6 +124,8 @@
   .note { font-size: 12px; color: var(--muted); margin: 2px 4px 0; }
 
   /* the first task of the day, and the open loops board */
+  .wing { margin-inline-start: 22px; position: relative; }
+  .wing::before { content: "↲"; position: absolute; inset-inline-start: -18px; top: 18px; color: var(--muted); }
   .first-tag { font-size: 12px; color: #b45309; font-weight: 700; margin: -4px 4px 8px; }
   .card.first { border: 2px solid #f59e0b; border-inline-start-width: 6px; box-shadow: 0 10px 28px rgba(245, 158, 11, .22); }
   .card.first .t { font-size: 16px; }
@@ -447,7 +449,7 @@ const bstyle = (b) => b.floors < 4 ? "block" : (STYLE[b.key] || (b.floors >= 4 ?
 function cityLayout() {
   const blocks = {};
   for (const d of S.districts) {
-    const members = S.buildings.filter((b) => (LAYOUT[b.district] ? b.district : "tech") === d.key);
+    const members = S.buildings.filter((b) => !b.wing_of && (LAYOUT[b.district] ? b.district : "tech") === d.key);
     const cols = members.length > 4 ? 3 : 2, rows = Math.max(2, Math.ceil(members.length / cols));
     blocks[d.key] = { d, members, cols, rows };
   }
@@ -1166,7 +1168,8 @@ function drawFocus() {
 function browHTML(b) {
   const st = stageOf(b.floors);
   const pct = st.next ? ((b.floors - STAGES[st.i][0]) / (st.next[0] - STAGES[st.i][0])) * 100 : 100;
-  const bits = [b.floors ? `${st.name}، ${floors(b.floors)}` : "زمین خالی", b.open ? `${fa(b.open)} کار باز` : "بدون کار باز"];
+  const bits = [b.wing_of ? `بال ${esc((bmap()[b.wing_of] || {}).name || "")}، ${floors(b.floors)}`
+    : b.floors ? `${st.name}، ${floors(b.floors)}` : "زمین خالی", b.open ? `${fa(b.open)} کار باز` : "بدون کار باز"];
   if (b.overdue) bits.push(`<span class="late">⚠️ ${fa(b.overdue)} عقب‌افتاده</span>`);
   if (b.running) bits.unshift(b.alive ? "💡 روشن، داره کار می‌کنه" : `<span class="late">⚠️ خبری ازش نیست</span>`);
   return `<div class="brow" data-k="${b.key}" style="--bc:${color(b.key)}">
@@ -1185,9 +1188,10 @@ function bindBrows(root) {
 
 function drawBuildings() {
   const groups = S.districts.map((d) => {
-    const members = S.buildings.filter((b) => b.district === d.key);
+    const members = S.buildings.filter((b) => b.district === d.key && !b.wing_of);
+    const wingsOf = (b) => S.buildings.filter((w) => w.wing_of === b.key);
     return members.length ? `<div class="dgroup">${d.emoji} ${esc(d.name)} <small>• ${esc(d.about)}</small></div>` +
-      members.map(browHTML).join("") : "";
+      members.map((b) => browHTML(b) + wingsOf(b).map((w) => `<div class="wing">${browHTML(w)}</div>`).join("")).join("") : "";
   });
   $("blist").innerHTML = `<h2>🏢 ساختمون‌های شهر (${fa(S.buildings.length)})</h2>${groups.join("")}
     <button class="b wide" id="new-b" style="margin-top:4px">＋ ساختمون جدید</button>
@@ -1240,7 +1244,8 @@ function openBuilding(key, reportId) {
     (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>`
       : `<button class="b wide" id="lay-path">🧭 مسیر این ساختمون رو بچین</button>`) +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
-    (b.tasks.length ? b.tasks.map((t) => card(t, { noBuilding: true })).join("")
+    (b.wings && b.wings.length ? `<div class="legend" style="margin-top:0">بال‌ها: ${b.wings.map((k) => esc((bmap()[k] || {}).name || k)).join("، ")}</div>` : "") +
+    (b.tasks.length ? b.tasks.map((t) => card(t, { noBuilding: t.building === key })).join("")
       : '<div class="empty">این ساختمون فعلاً کار بازی نداره.</div>') +
     `<button class="b wide" id="add-here">＋ کار جدید برای ${esc(b.name)}</button>`);
   bindCards($("sheet"));

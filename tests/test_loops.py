@@ -179,3 +179,28 @@ def test_motion_graphics_gets_its_building_path_and_leads_once(city):
     assert len(leads) == 3 and all(lp.amount is None for lp in leads)
     assert guess_building("پیام پورسانت به علی") == "motion"
     assert guess_building("تدوین ریل موشن") == "media"
+
+
+def test_smarto_is_modirat_with_fitness_as_its_wing(city):
+    from ocity.buildings import BUILDINGS
+    assert BUILDINGS["smarto"].name == "مدیرت" and BUILDINGS["fitness"].wing_of == "smarto"
+    assert BUILDINGS["retailos"].wing_of == ""  # Retail OS stays its own building
+    t = city.add("پیام به تسترهای باشگاه", "fitness", now=at(15, 9))
+    city.done(city.add("فیکس لاگین", "fitness", now=at(15, 9)).id, at(15, 10))
+    state = city.city_state(at(15, 11))
+    tower = next(b for b in state["buildings"] if b["key"] == "smarto")
+    wing = next(b for b in state["buildings"] if b["key"] == "fitness")
+    assert tower["wings"] == ["fitness"] and wing["wing_of"] == "smarto"
+    assert t.id in [x["id"] for x in tower["tasks"]]
+    assert tower["floors"] == city.floors()["smarto"] + city.floors()["fitness"]
+
+
+def test_modirat_gets_its_pilot_path_and_company_registration_once(city):
+    city.seed_modirat(at(15, 9))
+    city.seed_modirat(at(16, 9))
+    paths = [p for p in city.db.active_paths() if p["building"] == "smarto"]
+    assert len(paths) == 1
+    steps = city.db.path_steps(paths[0]["id"])
+    assert any("۱۵ دقیقه" in s.title for s in steps) and "تست رایگان" in steps[0].title
+    company = [t for t in city.db.open_tasks() if "ثبت شرکت" in t.title]
+    assert len(company) == 1 and company[0].building == "smarto"

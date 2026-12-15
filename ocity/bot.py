@@ -818,7 +818,9 @@ class Bot:
         now = now_utc()
         floors, dark = self.city.floors(), self.city.dark_days(now)
         picture = await asyncio.to_thread(postcard.render, [
-            {"key": k, "floors": n, "dark": dark.get(k, 0) >= 3} for k, n in floors.items()
+            {"key": k, "floors": n + sum(floors.get(w, 0) for w, b in BUILDINGS.items() if b.wing_of == k),
+             "dark": dark.get(k, 0) >= 3}
+            for k, n in floors.items() if not (k in BUILDINGS and BUILDINGS[k].wing_of)
         ])
         see = city_button(self.cfg.webapp_url, text="🏙 باز کردن شهر")
         rows = [[see]] if see else []
@@ -848,6 +850,7 @@ def main() -> None:
         if bot.owner_id():
             bot.city.seed_loops(now_utc())  # the open loops the Mayor already had, once
             bot.city.seed_motion(now_utc())  # motion graphics services: its path and leads, once
+            bot.city.seed_modirat(now_utc())  # SmartO became مدیرت: its pilot path and company registration, once
         if cfg.webapp_url or cfg.site_url:
             from . import web  # aiohttp is only needed when the Mini App or the website is on
 
