@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 
-from . import pipeline
+from . import capture, loops, pipeline
 from .buildings import BUILDINGS
 from .city import CityHall
 from .paths import GUIDE
@@ -76,6 +76,11 @@ def verify_init_data(init_data: str, token: str, now: float | None = None) -> di
         return json.loads(fields.get("user", "{}"))
     except (ValueError, TypeError):
         return None
+
+
+def ping_secret(token: str, key: str) -> str:
+    """The secret part of a building's ping link: fixed for a bot token, different for each building."""
+    return hmac.new(token.encode(), f"ocity-ping:{key}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def now_utc() -> datetime:
@@ -234,10 +239,10 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
         if key not in BUILDINGS:
             return web.json_response({"error": "not found"}, status=404)
         body = await request.json()
-        priority = body.get("priority")
+        priority, running = body.get("priority"), body.get("running")
         city.update_building(key, name=str(body.get("name") or ""), emoji=str(body.get("emoji") or ""),
                              priority=bool(priority) if priority is not None else None,
-                             district=body.get("district"))
+                             district=body.get("district"), running=bool(running) if running is not None else None)
         return web.json_response({"ok": True, "message": "✏️ ذخیره شد"})
 
     async def add_plan(request: web.Request) -> web.Response:
@@ -270,6 +275,68 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
         city.set_kind_time(kind, at)
         return web.json_response({"ok": True, "message": f"⏰ ساعت {at} ثبت شد"})
 
+    def loop_fields(body: dict, now) -> dict:
+        """The editable fields of a loop card as the Mini App sends them; amounts are free text and optional."""
+        fields = {}
+        if "who" in body:
+            fields["who"] = str(body["who"] or "").strip()[:120]
+        if "step" in body:
+            fields["step"] = str(body["step"] or "").strip()[:300] or None
+        for key in ("amount", "paid"):
+            if key in body:
+                fields[key] = loops.parse_amount(str(body[key] or ""))
+        if body.get("followup"):
+            value = str(body["followup"])
+            today = city.local(now).date()
+            day = capture.parse_when(value, today).day
+            if day is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                day = datetime.fromisoformat(value).date()
+            if day:
+                fields["followup"] = day
+        if body.get("building") in BUILDINGS:
+            fields["building"] = body["building"]
+        return fields
+
+    async def add_loop(request: web.Request) -> web.Response:
+        now = now_utc()
+        fields = loop_fields(await request.json(), now)
+        who = fields.pop("who", "")
+        if not who:
+            return web.json_response({"error": "empty"}, status=400)
+        city.add_loop(who, now, **fields)
+        return web.json_response({"ok": True, "message": "📂 پرونده باز شد. روز پیگیری یادت میندازم."})
+
+    async def loop_action(request: web.Request) -> web.Response:
+        loop_id = int(request.match_info["id"])
+        action = request.match_info["action"]
+        if city.db.get_loop(loop_id) is None:
+            return web.json_response({"error": "not found"}, status=404)
+        body = await request.json() if request.can_read_body else {}
+        now = now_utc()
+        if action == "edit":
+            fields = loop_fields(body, now)
+            if "who" in fields and not fields["who"]:
+                fields.pop("who")
+            city.edit_loop(loop_id, now, **fields)
+            message = "✏️ ذخیره شد"
+        elif action == "close":
+            city.close_loop(loop_id, now)
+            message = "✅ پرونده بسته شد"
+        elif action == "later" and str(body.get("days")) in ("1", "3", "7"):
+            lp = city.loop_later(loop_id, int(body["days"]), now)
+            message = f"📅 پیگیری بعدی: {lp.followup}"
+        else:
+            return web.json_response({"error": "bad action"}, status=400)
+        return web.json_response({"ok": True, "message": message})
+
+    async def ping(request: web.Request) -> web.Response:
+        """The running thing (the trading bot) calls this every few minutes so its light stays on."""
+        key = request.match_info["key"]
+        if key not in BUILDINGS or not hmac.compare_digest(ping_secret(token, key), request.match_info["secret"]):
+            return web.json_response({"error": "forbidden"}, status=403)
+        city.heartbeat(key, now_utc())
+        return web.json_response({"ok": True})
+
     async def prompts(request: web.Request) -> web.Response:
         return web.json_response({"prompts": city.marketing_prompts(now_utc())})
 
@@ -280,12 +347,16 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
     app.router.add_post("/api/task", add_task)
     app.router.add_post("/api/task/{id:\\d+}/{action}", task_action)
     app.router.add_post("/api/building", add_building)
+    app.router.add_post("/api/loop", add_loop)
+    app.router.add_post("/api/loop/{id:\\d+}/{action}", loop_action)
     app.router.add_post("/api/plan", add_plan)
     app.router.add_post("/api/path", add_path)
     app.router.add_post("/api/time", set_time)
     app.router.add_get("/api/prompts", prompts)
     app.router.add_post("/api/building/{key}", edit_building)
     app.router.add_post("/api/logout", logout)
+    app.router.add_get("/ping/{key}/{secret}", ping)
+    app.router.add_post("/ping/{key}/{secret}", ping)
     app.router.add_post("/auth/request", login_request)
     app.router.add_get("/auth/{code}", login_page)
     app.router.add_post("/auth/{code}", login_confirm)

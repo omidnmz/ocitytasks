@@ -12,12 +12,12 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
-from . import capture, learning, paths, pipeline
+from . import capture, learning, loops, paths, pipeline
 from .ai import AI, ContentItem
-from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, STARTER_TASKS, configure,
-                        label)
+from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, MOTION_GOAL, MOTION_LEADS,
+                        MOTION_STEPS, STARTER_TASKS, configure, label)
 from .config import Config
-from .db import DB, Task, parse_iso
+from .db import DB, Loop, Task, parse_iso
 from .paths import GUIDE, STALL_DAYS
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,8 @@ SPRINT_DAYS = 3
 STUCK_AFTER = 3  # postpones before City Hall offers to shrink or hand off a task
 AWAY_AFTER = timedelta(hours=3)  # after the morning brief, ping if the Mayor has not shown up
 RESCUE_BEFORE_EVENING = timedelta(hours=2)  # nothing done yet? offer one small task
+HEARTBEAT_STALE = timedelta(minutes=30)  # a running building that hasn't pinged this long has its light off
+RUNNING_FROM_START = ("tradebot",)  # buildings that run on their own from day one
 
 
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -81,6 +83,7 @@ class Outgoing:
     postcard: bool = False  # the morning picture of the city: sent as a photo with an «open the city» button
     report_id: int | None = None  # this text is kept as a report in City Hall; with the Mini App, point there
     notice: str = ""  # with the Mini App: the short line sent instead of the report's full text
+    loop_id: int | None = None  # an open loop's follow-up: attach close / later buttons
 
 
 @dataclass
@@ -174,7 +177,8 @@ class CityHall:
         return n
 
     def update_building(self, key: str, name: str | None = None, emoji: str | None = None,
-                        priority: bool | None = None, district: str | None = None) -> None:
+                        priority: bool | None = None, district: str | None = None,
+                        running: bool | None = None) -> None:
         if key not in BUILDINGS:
             raise KeyError(key)
         settings = self.building_settings()
@@ -185,6 +189,8 @@ class CityHall:
             entry["emoji"] = clean_emoji(emoji)
         if district in DISTRICTS:
             entry["district"] = district
+        if running is not None:
+            entry["running"] = bool(running)
         self.db.set_state("buildings", json.dumps(settings, ensure_ascii=False))
         if priority is not None:
             order = [k for k in self.cfg.building_priority if k != key]
@@ -254,6 +260,8 @@ class CityHall:
                 due_date=today if board == "today" else None, now=now,
             )
         self.db.set_state("seeded", "1")
+        self.seed_loops(now)
+        self.seed_motion(now)
         self.ensure_marketing_tasks(now)
         self.ensure_path_setup(now)
 
@@ -559,7 +567,7 @@ class CityHall:
                 continue
             meta = json.loads(self.db.get_state(f"plan:{key}") or "{}")
             out.append(pipeline.prompt(BUILDINGS[key].name, start, start + timedelta(days=6), meta.get("metric", ""),
-                                       pipeline.REEL_QUOTA.get(key, "۲ تا ۵")))
+                                       pipeline.REEL_QUOTA.get(key, "۲ تا ۵"), pipeline.MARKETING_FOCUS.get(key, "")))
         return out
 
     def import_marketing_plan(self, text: str, now: datetime) -> Result:
@@ -732,7 +740,45 @@ class CityHall:
                 lit.add(t.brand)
         if self.db.get_state("last_checkin_day") == local.date().isoformat():
             lit.add("cityhall")
+        lit |= self.running_buildings(now)
         return lit & set(BUILDINGS)
+
+    # --- buildings that work on their own (the trading bot): their light stays on while they run --
+    def runs_itself(self, key: str) -> bool:
+        """The Mayor marked it as running by itself; the trading bot is, from the start."""
+        return bool(self.building_settings().get(key, {}).get("running", key in RUNNING_FROM_START))
+
+    def heartbeat(self, key: str, now: datetime) -> None:
+        """The running thing itself says it is alive (it calls its ping link every few minutes)."""
+        self.db.set_state(f"heartbeat:{key}", now.isoformat())
+
+    def heartbeat_at(self, key: str) -> datetime | None:
+        return parse_iso(self.db.get_state(f"heartbeat:{key}"))
+
+    def running_buildings(self, now: datetime) -> set[str]:
+        """On by the Mayor's switch; once a building has pinged, only while its pings keep coming."""
+        out = set()
+        for key in BUILDINGS:
+            if not self.runs_itself(key):
+                continue
+            beat = self.heartbeat_at(key)
+            if beat is None or now - beat <= HEARTBEAT_STALE:
+                out.add(key)
+        return out
+
+    def heartbeat_alerts(self, now: datetime) -> list[Outgoing]:
+        """A running building that stopped pinging: tell the Mayor once, its light is off until it's back."""
+        out = []
+        for key in BUILDINGS:
+            beat = self.heartbeat_at(key)
+            if beat is None or not self.runs_itself(key) or now - beat <= HEARTBEAT_STALE:
+                continue
+            if self.db.get_state(f"heartbeat_alert:{key}") == beat.isoformat():
+                continue
+            self.db.set_state(f"heartbeat_alert:{key}", beat.isoformat())
+            out.append(Outgoing(f"⚠️ {label(key)} از ساعت {self.local(beat):%H:%M} خبری نداده و چراغش خاموش شد. "
+                                "روشنه؟ یه نگاه بنداز."))
+        return out
 
     def dark_days(self, now: datetime) -> dict[str, int]:
         """Days since each building last got a floor, for buildings that have ever been worked on."""
@@ -742,7 +788,8 @@ class CityHall:
             if t.done_at and t.building in BUILDINGS:
                 d = self.local(parse_iso(t.done_at)).date()
                 last[t.building] = max(last.get(t.building, d), d)
-        return {k: (today - d).days for k, d in last.items()}
+        running = self.running_buildings(now)  # a running bot is not a dark building
+        return {k: (today - d).days for k, d in last.items() if k not in running}
 
     def postcard_line(self, now: datetime) -> str:
         """The morning picture's caption: what grew yesterday and which buildings have gone dark."""
@@ -912,6 +959,8 @@ class CityHall:
             self.db.update_task(task.id, nudge_count=task.nudge_count + 1, next_nudge_at=renudge)
             self.db.log(task.id, "nudged", now=now)
 
+        out.extend(self.loop_reminders(now))
+        out.extend(self.heartbeat_alerts(now))
         out.extend(self.mission_followups(now))
         out.extend(self.guide_followups(now))
         out.extend(self.city_hall_calls(now))
@@ -982,17 +1031,17 @@ class CityHall:
         if now >= away_at and not self.db.get_state(key):
             self.db.set_state(key, "1")
             if now < away_at + timedelta(minutes=30) and (last_seen is None or last_seen < morning):
-                top = self.top_task(now)
+                top = self.focus_task(now)
                 text = "🏛 شهردار، امروز هنوز به شهرداری سر نزدی. شهر منتظر قدم امروزته."
                 if top:
-                    text += f"\n\nمهم‌ترین کار امروز:\n{label(top.building)}: {top.title}"
+                    text += f"\n\n🎯 کار اول امروز:\n{label(top.building)}: {top.title}"
                 out.append(Outgoing(text + "\n\nگزارش کامل: /tasks", task_id=top.id if top else None))
         rescue_at = self.at_local(today, self.cfg.evening_time) - RESCUE_BEFORE_EVENING
         key = f"rescue:{today}"
         if now >= rescue_at and not self.db.get_state(key):
             self.db.set_state(key, "1")
             if now < rescue_at + timedelta(minutes=30) and today not in self.done_days():
-                top = self.top_task(now)
+                top = self.focus_task(now)
                 if top:
                     n = self.streak(now)
                     keep = f" تا زنجیره {n} روزه‌ت نشکنه" if n else ""
@@ -1125,6 +1174,14 @@ class CityHall:
         done = self.db.done_between(start, now + timedelta(seconds=1))
         if done:
             lines.append("\nDone today: " + "; ".join(t.title for t in done))
+        first = self.first_task(now)
+        if first:
+            lines.append(f"\nFirst task of the day (already shown above your text; do not pick another one): "
+                         f"{first['title']}{' (done)' if first['done'] else ''}")
+        open_loops = self.db.open_loops()
+        if open_loops:
+            lines.append("Open loops (receivables / waiting on someone): " + "; ".join(
+                f"{lp.who}: {lp.step or '-'} (follow up {lp.followup or '-'})" for lp in open_loops))
         lines.append("\nWork profile:\n" + learning.describe(self.profile()))
         postponed = learning.often_postponed(self.profile())
         if postponed:
@@ -1144,12 +1201,14 @@ class CityHall:
                 text = self.ai.brief("morning", self.context(now), self.local(now))
             except Exception:
                 log.exception("Claude brief failed; using template")
-        text = text or self.template_morning(now)
+        text = f"{self.first_block(now)}\n\n{text}".strip() if text else self.template_morning(now)
         guide = self.guide_brief(now)
         return f"{text}\n\n{guide}" if guide else text
 
     def template_morning(self, now: datetime) -> str:
-        return "☀️ صبح بخیر شهردار!\n" + self.streak_line(now) + "\n\n" + self.tasks_view(now)
+        first = self.first_block(now)
+        return ("☀️ صبح بخیر شهردار!\n" + self.streak_line(now) + (f"\n\n{first}" if first else "")
+                + "\n\n" + self.tasks_view(now))
 
     def carry_over(self, now: datetime) -> list[Task]:
         """Unfinished tasks of today move to tomorrow."""
@@ -1197,6 +1256,182 @@ class CityHall:
     def reports_state(self) -> list[dict]:
         return [{"id": r["id"], "kind": r["kind"], "day": r["day"], "text": r["text"]} for r in self.db.reports()]
 
+    # --- the first task of the day: the one closest to money -------------
+    def money_rank(self, t: Task) -> int:
+        """0: about money (getting paid, a client, a sale); 1: a building that earns today; 2: the rest."""
+        if loops.is_money(t.title):
+            return 0
+        b = BUILDINGS.get(t.building)
+        return 1 if b and b.district == "downtown" else 2
+
+    def focus_task(self, now: datetime) -> Task | None:
+        """The task to push when the Mayor hasn't shown up: today's first task if it is a task and still open."""
+        first = self.first_task(now)
+        if first and first["type"] == "task" and not first["done"]:
+            return self.db.get_task(first["id"])
+        return self.top_task(now)
+
+    def _first_item(self, kind: str, item_id: int, now: datetime) -> dict | None:
+        today = self.local(now).date().isoformat()
+        why = {0: "نزدیک‌ترین کار به پول", 1: "درآمد امروز", 2: "مهم‌ترین کار امروز"}
+        if kind == "loop":
+            lp = self.db.get_loop(item_id)
+            if lp is None:
+                return None
+            closed_today = lp.status == "closed" and lp.closed_at and self.local(parse_iso(lp.closed_at)).date().isoformat() == today
+            return {"type": "loop", "id": lp.id, "title": f"پیگیری {lp.who}" + (f": {lp.step}" if lp.step else ""),
+                    "building": lp.building if lp.building in BUILDINGS else "cityhall", "why": "طلبی که بیرون مونده",
+                    "done": bool(closed_today or lp.touched_on == today),
+                    "live": lp.status == "open" and bool(lp.followup) and lp.followup <= today}
+        t = self.db.get_task(item_id)
+        if t is None:
+            return None
+        done_today = t.status == "done" and t.done_at and self.local(parse_iso(t.done_at)).date().isoformat() == today
+        live = t.status == "open" and any(x.id == t.id for x in self.today_tasks(now))
+        return {"type": "task", "id": t.id, "title": t.title, "building": t.building,
+                "why": why[self.money_rank(t)], "done": bool(done_today), "live": live}
+
+    def first_task(self, now: datetime) -> dict | None:
+        """Today's one task: picked once a day, closest to money first; the rest wait until it is done.
+
+        A loop whose follow-up is due comes first, then tasks about money, then the buildings that earn today."""
+        today = self.local(now).date().isoformat()
+        key = f"first:{today}"
+        stored = self.db.get_state(key)
+        if stored:
+            kind, _, sid = stored.partition(":")
+            item = self._first_item(kind, int(sid), now)
+            if item and (item["done"] or item["live"]):
+                return item
+        order = {k: i for i, k in enumerate(self.cfg.building_priority)}
+        cands = []
+        for lp in self.loops_due(now):
+            cands.append(((0, 0, lp.followup >= today, -(lp.left or 0), lp.id), "loop", lp.id))
+        for t in self.today_tasks(now):
+            overdue = bool(t.due_date and t.due_date < today)
+            cands.append(((self.money_rank(t), 1, not overdue, t.priority != "high", order.get(t.building, 99), t.id),
+                          "task", t.id))
+        if not cands:
+            return None
+        _, kind, item_id = min(cands)
+        self.db.set_state(key, f"{kind}:{item_id}")
+        return self._first_item(kind, item_id, now)
+
+    def first_block(self, now: datetime) -> str:
+        first = self.first_task(now)
+        if not first:
+            return ""
+        b = BUILDINGS.get(first["building"])
+        emoji = b.emoji if b else "📂"
+        if first["done"]:
+            return f"✅ کار اول امروز انجام شد: {first['title']}"
+        return (f"🎯 کار اول امروز ({first['why']}):\n{emoji} {first['title']}\n"
+                "تا این تموم نشده، بقیه کارها صبر می‌کنن.")
+
+    # --- open loops: receivables and things waiting on someone ----------
+    def seed_loops(self, now: datetime) -> None:
+        """The loops that were open when this started; once per city, amounts left empty."""
+        if self.db.get_state("loops_seeded"):
+            return
+        self.db.set_state("loops_seeded", "1")
+        today = self.local(now).date().isoformat()
+        for who, step, building in loops.SEEDS:
+            self.db.add_loop(who, now, step=step, building=building, followup=today)
+
+    def seed_motion(self, now: datetime) -> None:
+        """Motion graphics services, once: its path to steady clients and its open leads."""
+        if self.db.get_state("motion_seeded") or "motion" not in BUILDINGS:
+            return
+        self.db.set_state("motion_seeded", "1")
+        if not any(p["building"] == "motion" for p in self.db.active_paths()):
+            self.create_path("motion", MOTION_GOAL, MOTION_STEPS, now)
+        followup = self.local(now).date() + timedelta(days=1)
+        for who, step in MOTION_LEADS:
+            self.add_loop(who, now, step=step, followup=followup, building="motion")
+
+    def add_loop(self, who: str, now: datetime, *, step: str | None = None, amount: int | None = None,
+                 paid: int | None = None, followup: date | None = None, building: str | None = None) -> Loop:
+        if building not in BUILDINGS:
+            guess = capture.guess_building(f"{who} {step or ''}")
+            building = guess if guess in BUILDINGS and guess != "vault" else "retail"
+        followup = followup or self.local(now).date() + timedelta(days=1)
+        return self.db.add_loop(who.strip()[:120], now, step=step, amount=amount, paid=paid,
+                                followup=followup.isoformat(), building=building)
+
+    def edit_loop(self, loop_id: int, now: datetime, **fields) -> Loop | None:
+        if self.db.get_loop(loop_id) is None:
+            return None
+        if isinstance(fields.get("followup"), date):
+            fields["followup"] = fields["followup"].isoformat()
+            fields["reminded_on"] = None  # a new date gets its own reminder
+        self.db.update_loop(loop_id, **fields)
+        return self.db.get_loop(loop_id)
+
+    def close_loop(self, loop_id: int, now: datetime) -> Loop | None:
+        lp = self.db.get_loop(loop_id)
+        if lp is None:
+            return None
+        self.db.update_loop(loop_id, status="closed", closed_at=now.isoformat())
+        return self.db.get_loop(loop_id)
+
+    def loop_later(self, loop_id: int, days: int, now: datetime) -> Loop | None:
+        """Followed up for today: the next follow-up is in a few days."""
+        today = self.local(now).date()
+        return self.edit_loop(loop_id, now, followup=today + timedelta(days=days),
+                              touched_on=today.isoformat())
+
+    def loops_due(self, now: datetime) -> list[Loop]:
+        today = self.local(now).date().isoformat()
+        return [lp for lp in self.db.open_loops() if lp.followup and lp.followup <= today]
+
+    def loop_text(self, lp: Loop, now: datetime) -> str:
+        today = self.local(now).date()
+        b = BUILDINGS.get(lp.building)
+        lines = [f"📂 #{lp.id} {b.emoji if b else '📂'} {lp.who}"]
+        if lp.amount:
+            money = f"💰 {loops.money(lp.amount)}"
+            if lp.paid:
+                money += f"، گرفته: {loops.money(lp.paid)}، مونده: {loops.money(lp.left)}"
+            lines.append(money)
+        elif lp.paid:
+            lines.append(f"💰 گرفته: {loops.money(lp.paid)}")
+        if lp.step:
+            lines.append(f"➡️ قدم بعدی: {lp.step}")
+        if lp.followup:
+            day = date.fromisoformat(lp.followup)
+            late = " ⏰ عقب افتاده" if day < today else ""
+            lines.append(f"📅 پیگیری: {capture.describe_when(day, None, today)}{late}")
+        return "\n".join(lines)
+
+    def loops_view(self, now: datetime) -> str:
+        items = self.db.open_loops()
+        if not items:
+            return "📂 پرونده بازی نداری 🎉\n\n" + loops.HELP
+        return (f"📂 پرونده‌های باز ({len(items)})\n\n" + "\n\n".join(self.loop_text(lp, now) for lp in items)
+                + "\n\nاضافه: /loop کی | مبلغ | قدم بعدی | کی · بستن: /close شماره")
+
+    def loop_reminders(self, now: datetime) -> list[Outgoing]:
+        """On a loop's follow-up day (after the morning brief), one reminder with close / later buttons."""
+        local = self.local(now)
+        if local.time() < self.cfg.morning_time:
+            return []
+        today = local.date().isoformat()
+        out = []
+        for lp in self.loops_due(now):
+            if lp.reminded_on == today or lp.touched_on == today:
+                continue
+            self.db.update_loop(lp.id, reminded_on=today)
+            out.append(Outgoing("🔔 امروز روز پیگیری این پرونده‌ست:\n\n" + self.loop_text(lp, now), loop_id=lp.id))
+        return out
+
+    def loops_state(self, now: datetime) -> list[dict]:
+        today = self.local(now).date().isoformat()
+        return [{"id": lp.id, "who": lp.who, "step": lp.step, "amount": lp.amount, "paid": lp.paid,
+                 "left": lp.left, "amount_text": loops.money(lp.amount), "paid_text": loops.money(lp.paid),
+                 "left_text": loops.money(lp.left) if lp.paid else "", "followup": lp.followup,
+                 "due": bool(lp.followup and lp.followup <= today), "late": bool(lp.followup and lp.followup < today),
+                 "building": lp.building} for lp in self.db.open_loops()]
+
     # --- views -----------------------------------------------------------
     def city_view(self, now: datetime) -> str:
         floors = self.floors()
@@ -1235,7 +1470,10 @@ class CityHall:
 
         due = [t for t in visible if t.board == "today" and (t.due_date or today) <= today]
         overdue = [t for t in due if t.due_date and t.due_date < today]
-        mine = [t for t in due if t not in overdue and not t.delegated]
+        first = self.first_task(now)
+        first_id = first["id"] if first and first["type"] == "task" and not first["done"] else None
+        overdue = [t for t in overdue if t.id != first_id]
+        mine = [t for t in due if t not in overdue and not t.delegated and t.id != first_id]
         staff = [t for t in due if t not in overdue and t.delegated]
         waiting = [t for t in open_ if t.board == "waiting"]
         shown = {t.id for t in due}
@@ -1243,7 +1481,7 @@ class CityHall:
         lines = ["🏛 گزارش شهرداری، امروز"]
         if overdue:
             lines += ["", f"⏰ عقب‌افتاده ({len(overdue)})"] + [line(t) for t in overdue[:5]]
-        lines += ["", "📌 کارهای امروز تو"]
+        lines += ["", "📌 بعد از کار اول، کارهای امروز" if first and not first["done"] else "📌 کارهای امروز تو"]
         lines += [line(t) for t in mine[:7]] or ["امروز کار ثبت‌شده‌ای نداری."]
         if len(mine) > 7:
             lines.append(f"... و {len(mine) - 7} کار دیگه")
@@ -1251,6 +1489,11 @@ class CityHall:
             lines += ["", "👥 برای پرسنل"] + [line(t) for t in staff[:5]]
         if waiting:
             lines += ["", f"⏳ منتظر بقیه ({len(waiting)}): {waiting[0].title}"]
+        open_loops = self.db.open_loops()
+        if open_loops:
+            due_loops = [lp for lp in open_loops if lp.followup and lp.followup <= today]
+            lines += ["", f"📂 پرونده‌های باز ({len(open_loops)})"
+                      + (f"، {len(due_loops)} تا پیگیری امروز" if due_loops else "") + ": /loops"]
 
         nexts = []
         order = [k for k in self.cfg.building_priority if k in BUILDINGS]
@@ -1306,8 +1549,18 @@ class CityHall:
             if top:
                 lines += ["", "اگه وقت داری، قدم بعدی:", top[0]]
             return "\n".join(lines), []
+        first = self.first_task(now)
         lines = [f"📌 کارهای امروز ({len(items)})", ""]
+        if first and not first["done"]:
+            lines += [self.first_block(now), "", "بعدش:"]
+            if first["type"] == "task":
+                lead = [t for t in items if t.id == first["id"]]
+                shown = (lead + [t for t in items if t.id != first["id"]])[:limit]
+        elif first:
+            lines += [self.first_block(now), ""]
         for t in shown:
+            if first and not first["done"] and first["type"] == "task" and t.id == first["id"]:
+                continue  # already on top
             mark = "⏰ " if t.due_date and t.due_date < today else ""
             at = f" {t.due_time}" if t.due_time else ""
             lines.append(f"{mark}{BUILDINGS[t.building].emoji} {t.title}{at}")
@@ -1380,6 +1633,7 @@ class CityHall:
         order = [k for k in self.cfg.building_priority if k in BUILDINGS]
         order += [k for k in BUILDINGS if k not in order]
         lit = self.lit_buildings(now)
+        running = self.running_buildings(now)
         buildings = []
         for key in order:
             b = BUILDINGS[key]
@@ -1393,6 +1647,7 @@ class CityHall:
                 "open": len(mine), "overdue": sum(1 for t in mine if task_json(t)["overdue"]),
                 "priority": key in self.cfg.building_priority,
                 "custom": key not in DEFAULT_BUILDINGS, "lit": key in lit,
+                "running": self.runs_itself(key), "alive": key in running,
                 "tasks": [task_json(t) for t in mine[:12]],
             })
         has_content = any(t.kind == "publish" for t in open_)
@@ -1412,6 +1667,8 @@ class CityHall:
             "history": self.history(now),
             "paths": self.paths_state(now),
             "reports": self.reports_state(),
+            "first": self.first_task(now),
+            "loops": self.loops_state(now),
             "guide": {"name": GUIDE, "say": self.guide_say(now)},
         }
 

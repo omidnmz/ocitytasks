@@ -20,6 +20,20 @@ follows up on tasks at the right moment, and learns how you work.
   and the big task waits under construction), 👥 give to staff, or 🗑 drop.
 - **Weekly review** (`REVIEW_DAY`, Friday) with the morning brief: floors per building, priority
   buildings left alone this week, the most postponed tasks, and ideas waiting in the vault.
+- **Today's first task** (کار اول امروز): every morning City Hall picks ONE task, the one closest to money: an open
+  loop whose follow-up is due, then a task about getting paid, a client or a sale, then the buildings that earn today.
+  It leads the morning brief, `/tasks` and the Mini App; the other tasks are shown faded under «بعد از کار اول» until it is done.
+  The pick stays for the whole day.
+- **Open loops** (پرونده‌های باز): cards for money owed and things waiting on someone (who, optional amount, next step,
+  follow-up date), on a board in City Hall. On the follow-up day the bot reminds with ✅ closed / 📅 tomorrow / 3 days / a week.
+  `/loops` lists them, `/loop who | amount | next step | when` adds one (`/loop 3 | | new step | Saturday` edits card 3),
+  `/close 3` closes it. Amounts are optional and can be left out.
+- **Motion graphics services** (موشن گرافیک): its own downtown building, seeded once with a path to steady monthly
+  clients (price sheet with 3 packages, a friends' commission program and its message, niche packages, portfolio fixes)
+  and open-loop cards for the current leads. Its weekly marketing plan asks for income ideas like referral commissions.
+- **Buildings that run on their own**: the trading bot's light stays on while it runs (a switch in the building's edit sheet).
+  `/ping tradebot` gives a secret link the bot can call every few minutes; once it does, the light follows those pings
+  and City Hall warns if they stop for 30 minutes.
 - **Morning brief** (default 10:30): top 3 tasks, one waiting item, overdue work, one thing not to do today.
 - **Nudges** at a task's own time, or at the hour you usually do that kind of work once it has learned it.
   One tap answers: ✅ done, ⏰ 30 min / 1 hour / tonight / tomorrow, 🧱 stuck, 👥 give to staff.

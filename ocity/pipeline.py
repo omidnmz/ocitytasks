@@ -33,9 +33,16 @@ BRANDS: dict[str, tuple[str, ...]] = {
     "fitness": ("فیتنس", "fitness"),
     "technician": ("تکنسین",),
     "retailos": ("retail os", "ریتیل"),
+    "motion": ("موشن گرافیک", "موشن", "motion"),
 }
-MARKETING_BRANDS = ("retail", "smarto", "fitness")  # the pages that get a weekly plan
-REEL_QUOTA = {"retail": "۳ تا ۵", "smarto": "۲", "fitness": "۲"}  # reels a week per page
+MARKETING_BRANDS = ("retail", "smarto", "fitness", "motion")  # the pages that get a weekly plan
+REEL_QUOTA = {"retail": "۳ تا ۵", "smarto": "۲", "fitness": "۲", "motion": "۲"}  # reels a week per page
+# what a brand's weekly plan must also bring, besides content
+MARKETING_FOCUS = {
+    "motion": ("این یه منبع درآمد خدماتیه (ساخت موشن گرافیک برای کسب‌وکارها). توی [کارها] حتماً پیشنهادهای افزایش درآمد "
+               "هم بیار: پورسانت معرفی برای دوستان (۱۵ تا ۲۰ درصد ماه اول مشتری)، پکیج‌های تخصصی (املاک، طلافروشی، "
+               "دکوراسیون داخلی) و پیگیری مشتری‌های بالقوه."),
+}
 
 FIELDS = {"هدف": "goal", "مخاطب": "audience", "پیام اصلی": "message", "پیام": "message",
           "معیار نتیجه": "metric", "معیار": "metric", "نتیجه هفته قبل": "last_result"}
@@ -161,12 +168,13 @@ def parse(text: str) -> list[Plan]:
     return plans
 
 
-def prompt(brand: str, start: date, end: date, last_metric: str = "", reels: str = "۲ تا ۵") -> str:
+def prompt(brand: str, start: date, end: date, last_metric: str = "", reels: str = "۲ تا ۵", focus: str = "") -> str:
     """The text the Mayor pastes into a brand's marketing chat."""
     ask_result = (f"\nنتیجه هفته قبل ({last_metric}) این بود: ...  (قبل از فرستادن، عددش رو بنویس)\n"
                   if last_metric else "")
     return (
         f"برنامه مارکتینگ هفته آینده (از {start.isoformat()} تا {end.isoformat()}) رو برای برند «{brand}» بده.{ask_result}\n"
+        + (f"{focus}\n" if focus else "") +
         "فقط با همین قالب جواب بده، بدون هیچ توضیح اضافه. تاریخ‌ها میلادی و به شکل YYYY-MM-DD باشن.\n\n"
         f"#برند: {brand}\n#هدف: (یه جمله)\n#مخاطب: (یه جمله)\n#پیام اصلی: (یه جمله)\n\n"
         "[استوری]\n(۷ خط، یکی برای هر روز)\nتاریخ | موضوع استوری | توضیح کوتاه یا ایده\n\n"
