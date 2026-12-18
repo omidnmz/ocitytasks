@@ -851,6 +851,7 @@ def main() -> None:
             bot.city.seed_loops(now_utc())  # the open loops the Mayor already had, once
             bot.city.seed_motion(now_utc())  # motion graphics services: its path and leads, once
             bot.city.seed_modirat(now_utc())  # SmartO became مدیرت: its pilot path and company registration, once
+            bot.city.seed_notes(now_utc())  # the buildings' info shelves: the motion price sheet, once
         if cfg.webapp_url or cfg.site_url:
             from . import web  # aiohttp is only needed when the Mini App or the website is on
 

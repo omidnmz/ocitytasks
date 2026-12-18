@@ -337,6 +337,35 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
             return web.json_response({"error": "bad action"}, status=400)
         return web.json_response({"ok": True, "message": message})
 
+    async def add_note(request: web.Request) -> web.Response:
+        body = await request.json()
+        building = str(body.get("building", ""))
+        title = str(body.get("title") or "").strip()
+        if building not in BUILDINGS or not (title or str(body.get("body") or "").strip()):
+            return web.json_response({"error": "empty"}, status=400)
+        note_id = city.add_note(building, title, now_utc(), body=str(body.get("body") or ""),
+                                private=str(body.get("private") or ""))
+        return web.json_response({"ok": True, "id": note_id, "message": "🗂 یادداشت ذخیره شد"})
+
+    async def note_action(request: web.Request) -> web.Response:
+        note_id = int(request.match_info["id"])
+        action = request.match_info["action"]
+        if city.db.get_note(note_id) is None:
+            return web.json_response({"error": "not found"}, status=404)
+        body = await request.json() if request.can_read_body else {}
+        if action == "edit":
+            fields = {k: str(body[k] or "") for k in ("title", "body", "private") if k in body}
+            if body.get("building") in BUILDINGS:
+                fields["building"] = body["building"]
+            city.edit_note(note_id, now_utc(), **fields)
+            message = "✏️ ذخیره شد"
+        elif action == "delete":
+            city.db.delete_note(note_id)
+            message = "🗑 یادداشت حذف شد"
+        else:
+            return web.json_response({"error": "bad action"}, status=400)
+        return web.json_response({"ok": True, "message": message})
+
     async def ping(request: web.Request) -> web.Response:
         """The running thing (the trading bot) calls this every few minutes so its light stays on."""
         key = request.match_info["key"]
@@ -358,6 +387,8 @@ def make_app(city: CityHall, token: str, owner_id, notify=None, site_url: str = 
     app.router.add_post("/api/building", add_building)
     app.router.add_post("/api/loop", add_loop)
     app.router.add_post("/api/loop/{id:\\d+}/{action}", loop_action)
+    app.router.add_post("/api/note", add_note)
+    app.router.add_post("/api/note/{id:\\d+}/{action}", note_action)
     app.router.add_post("/api/plan", add_plan)
     app.router.add_post("/api/path", add_path)
     app.router.add_post("/api/time", set_time)
