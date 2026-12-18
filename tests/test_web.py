@@ -161,3 +161,13 @@ def test_no_login_without_a_site_address():
             await client.close()
 
     asyncio.run(main())
+
+
+def test_health_answers_while_the_tick_runs():
+    async def check(client, city):
+        r = await client.get("/health")  # just started: ok even before the first tick
+        assert r.status == 200 and await r.text() == "ok"
+        from datetime import datetime, timezone
+        city.tick(datetime.now(timezone.utc))
+        assert (await client.get("/health")).status == 200
+    run(check)

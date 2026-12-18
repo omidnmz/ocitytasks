@@ -671,6 +671,15 @@ def test_path_setup_is_high_priority_and_crocs_comes_right_after_technician(city
     assert [t.building for t in city.db.open_tasks() if t.kind == "path_setup"] == ["retail"]
 
 
+def test_after_a_long_gap_the_guide_says_the_city_was_off(city):
+    city.tick(at(2, 9))
+    assert city.alive(at(2, 9, 3))
+    assert not [m for m in city.tick(at(2, 9, 1)) if "خاموش بود" in m.text]
+    back = [m for m in city.tick(at(2, 14, 1)) if "خاموش بود" in m.text]
+    assert len(back) == 1 and "۵ ساعت" not in back[0].text and "5 ساعت" in back[0].text
+    assert not city.alive(at(2, 14, 10))
+
+
 def test_morning_and_evening_are_kept_as_reports_in_city_hall(city):
     task = city.add("woocommerce update", "retail", now=at(2, 9))
     morning = city.tick(at(2, 10, 30))
