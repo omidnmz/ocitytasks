@@ -240,6 +240,26 @@
     padding: 3px 8px; cursor: pointer; }
   .note a { color: var(--accent); }
 
+  /* a building's info shelf: notes beside its tasks */
+  .tabs { display: flex; gap: 6px; background: var(--card2); border: 1px solid var(--line); border-radius: 16px; padding: 4px;
+    margin-bottom: 12px; }
+  .tabs button { flex: 1; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 700;
+    padding: 8px 0; border-radius: 12px; cursor: pointer; }
+  .tabs button.on { background: var(--card); color: var(--text); box-shadow: 0 2px 8px rgba(15, 23, 42, .1); }
+  .ncard { --bc: #0ea5e9; }
+  .ncard .nh { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .ncard .nh .t { flex: 1; }
+  .ncard .nh i { font-style: normal; color: var(--muted); transition: .2s; }
+  .ncard.open .nh i { transform: rotate(180deg); }
+  .ncard .nb { display: none; }
+  .ncard.open .nb { display: block; }
+  .ntext { white-space: pre-wrap; line-height: 1.75; font-size: 14px; margin-top: 10px; background: var(--card2);
+    border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; user-select: text; -webkit-user-select: text; }
+  .npriv { white-space: pre-wrap; line-height: 1.75; font-size: 13px; margin-top: 10px; border: 1px dashed var(--line);
+    border-radius: 14px; padding: 10px 12px; color: var(--muted); user-select: text; -webkit-user-select: text; }
+  .npriv b { display: block; color: var(--text); font-size: 12px; margin-bottom: 4px; }
+  .ncard .acts { flex-wrap: wrap; }
+
   /* done celebration */
   .confetti { position: fixed; top: -12px; width: 8px; height: 14px; border-radius: 2px; z-index: 8; pointer-events: none;
     animation: drop 1.6s cubic-bezier(.25, .6, .4, 1) forwards; }
@@ -1235,26 +1255,119 @@ function editBuilding(key) {
   };
 }
 
-function openBuilding(key, reportId) {
+const btab = {};  // the tab each building's sheet was last on: its tasks or its info shelf
+function openBuilding(key, reportId, tab) {
   const b = bmap()[key];
   if (tg) tg.HapticFeedback.selectionChanged();
+  if (tab) btab[key] = tab;
+  const info = btab[key] === "info" && !reportId;
+  const N = (S.notes || {})[key] || [];
   const P = (S.paths || []).filter((p) => p.building === key && p.next);
-  sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>` +
-    (key === "cityhall" ? loopsBox() + reportsBox(reportId) : "") + stageCard(b) +
+  const tasks = (key === "cityhall" ? loopsBox() + reportsBox(reportId) : "") + stageCard(b) +
     (P.length ? `<h2>🧭 مسیر</h2><div class="paths">${P.map(pathRow).join("")}</div>`
       : `<button class="b wide" id="lay-path">🧭 مسیر این ساختمون رو بچین</button>`) +
     (key === "media" ? mediaBoard() : "") + (key === "marketing" ? marketingDesk() : "") +
     (b.wings && b.wings.length ? `<div class="legend" style="margin-top:0">بال‌ها: ${b.wings.map((k) => esc((bmap()[k] || {}).name || k)).join("، ")}</div>` : "") +
     (b.tasks.length ? b.tasks.map((t) => card(t, { noBuilding: t.building === key })).join("")
       : '<div class="empty">این ساختمون فعلاً کار بازی نداره.</div>') +
-    `<button class="b wide" id="add-here">＋ کار جدید برای ${esc(b.name)}</button>`);
+    `<button class="b wide" id="add-here">＋ کار جدید برای ${esc(b.name)}</button>`;
+  sheet(`<div class="sheet-head"><h3>${b.emoji} ${esc(b.name)}</h3><button class="b" id="edit-here">✏️ ویرایش</button></div>
+    <div class="tabs"><button data-tab="tasks" class="${info ? "" : "on"}">📋 کارها${b.open ? ` (${fa(b.open)})` : ""}</button>
+      <button data-tab="info" class="${info ? "on" : ""}">🗂 اطلاعات${N.length ? ` (${fa(N.length)})` : ""}</button></div>` +
+    (info ? notesBox(key, N) : tasks));
+  $("sheet").querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => {
+    if ((el.dataset.tab === "info") !== info) openBuilding(key, null, el.dataset.tab);
+  });
+  $("edit-here").onclick = () => editBuilding(key);
+  if (info) return bindNotes(key, N);
   bindCards($("sheet"));
   if (key === "media") bindMedia();
   if (key === "marketing") bindMarketing();
   if (key === "cityhall") { seenReports(reportId); bindLoops($("sheet")); }
-  $("edit-here").onclick = () => editBuilding(key);
   if ($("lay-path")) $("lay-path").onclick = () => pathWizard(key);
   $("add-here").onclick = () => { closeSheet(); pick.building = key; drawChips(); show("add"); $("text").focus(); };
+}
+
+/* ---------- a building's info shelf: price sheets, templates, numbers worth keeping ---------- */
+function noteCard(n, open) {
+  return `<div class="card ncard${open ? " open" : ""}" data-note="${n.id}">
+    <div class="nh"><div class="t">${esc(n.title)}</div><i>⌄</i></div>
+    <div class="nb">
+      <div class="acts">
+        ${n.body ? `<button class="b main" data-n="copy">📋 کپی برای مشتری</button><button class="b" data-n="send">📤 فرستادن</button>` : ""}
+        <button class="b" data-n="edit">✏️</button>
+      </div>
+      ${n.body ? `<div class="ntext">${esc(n.body)}</div>` : ""}
+      ${n.private ? `<div class="npriv"><b>🔒 فقط برای خودت (کپی نمی‌شه)</b>${esc(n.private)}</div>` : ""}
+    </div></div>`;
+}
+function notesBox(key, N) {
+  return (N.length ? N.map((n) => noteCard(n, N.length === 1)).join("")
+    : `<div class="empty"><b>🗂</b>هنوز چیزی اینجا نیست.<br>قیمت‌نامه، متن آماده، شماره‌ها یا هر چیزی که برای این ساختمون لازمت می‌شه رو اینجا نگه دار.</div>`) +
+    `<button class="b wide" id="new-note">＋ یادداشت تازه</button>
+    <div class="legend">متن اصلی با «📋 کپی» آماده‌ی فرستادنه. قسمت 🔒 فقط برای خودته و کپی نمی‌شه.</div>`;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) {  // older Telegram webviews: copy through a hidden text box
+    const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;opacity:0"; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    ta.remove(); return ok;
+  }
+}
+function bindNotes(key, N) {
+  const byId = Object.fromEntries(N.map((n) => [n.id, n]));
+  $("sheet").querySelectorAll(".ncard").forEach((el) => {
+    const n = byId[+el.dataset.note];
+    el.querySelector(".nh").onclick = () => el.classList.toggle("open");
+    el.querySelectorAll("[data-n]").forEach((btn) => btn.onclick = async () => {
+      const a = btn.dataset.n;
+      if (a === "edit") return editNote(key, n);
+      if (a === "copy") {
+        if (tg) tg.HapticFeedback.notificationOccurred("success");
+        return toast(await copyText(n.body) ? "کپی شد ✅ حالا توی چت مشتری بچسبون." : "کپی نشد؛ متن رو نگه دار و دستی کپی کن.");
+      }
+      if (a === "send") {
+        if (navigator.share) { try { await navigator.share({ text: n.body }); return; } catch (e) { if (e.name === "AbortError") return; } }
+        const link = "https://t.me/share/url?url=" + encodeURIComponent(n.body);
+        if (tg && tg.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank");
+      }
+    });
+  });
+  $("new-note").onclick = () => editNote(key, null);
+}
+function editNote(key, n) {
+  const b = bmap()[key];
+  sheet(`<h3>${n ? "✏️ ویرایش یادداشت" : "＋ یادداشت تازه برای " + esc(b.name)}</h3>
+    <label class="f">عنوان</label><input class="in" id="n-title" maxlength="80" value="${esc(n ? n.title : "")}" placeholder="مثلاً: قیمت‌نامه، متن معرفی، شماره‌ها">
+    <label class="f">📋 متن اصلی (همونی که کپی می‌شه و برای مشتری می‌ره)</label>
+    <textarea id="n-body" style="min-height:220px" placeholder="متنی که می‌خوای آماده‌ی فرستادن باشه">${esc(n ? n.body : "")}</textarea>
+    <label class="f">🔒 فقط برای خودت (کپی نمی‌شه)</label>
+    <textarea id="n-private" placeholder="عددهای داخلی، سرنخ‌ها، یادآوری‌ها">${esc(n ? n.private : "")}</textarea>
+    <button class="b main wide" id="n-save">ذخیره</button>
+    ${n ? `<button class="b wide" id="n-del" style="margin-top:10px;color:var(--danger)">🗑 حذف یادداشت</button>` : ""}
+    <button class="b wide" id="n-back" style="margin-top:10px">↩️ برگشت به ${esc(b.name)}</button>`);
+  if (!n) setTimeout(() => $("n-title") && $("n-title").focus(), 300);
+  const back = async () => { await load(); openBuilding(key, null, "info"); };
+  $("n-back").onclick = () => openBuilding(key, null, "info");
+  $("n-save").onclick = async () => {
+    const data = { title: $("n-title").value.trim(), body: $("n-body").value, private: $("n-private").value };
+    if (!data.title && !data.body.trim()) return toast("یه عنوان یا متن بنویس.");
+    try {
+      const r = await api(n ? `/api/note/${n.id}/edit` : "/api/note", n ? data : { building: key, ...data });
+      if (tg) tg.HapticFeedback.notificationOccurred("success");
+      toast(r.message); await back();
+    } catch (e) { toast("ذخیره نشد، دوباره امتحان کن."); }
+  };
+  if ($("n-del")) {
+    let sure = false;
+    $("n-del").onclick = async () => {
+      if (!sure) { sure = true; $("n-del").textContent = "مطمئنی؟ دوباره بزن تا حذف بشه"; return; }
+      try { const r = await api(`/api/note/${n.id}/delete`, {}); toast(r.message); await back(); }
+      catch (e) { toast("حذف نشد، دوباره امتحان کن."); }
+    };
+  }
 }
 
 /* ---------- open loops: money owed and things waiting on someone ---------- */

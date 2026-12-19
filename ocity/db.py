@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS loops (
     created_at TEXT NOT NULL,
     closed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY,
+    building TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',              -- the part that can go to a client as it is
+    private TEXT NOT NULL DEFAULT '',           -- the Mayor's own notes, never copied out
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS state (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -322,6 +331,33 @@ class DB:
     def close_mission(self, mission_id: int) -> None:
         self.conn.execute("UPDATE missions SET active=0 WHERE id=?", (mission_id,))
         self.conn.commit()
+
+    # --- notes: each building's info shelf (price sheets, templates, leads) ---
+    def add_note(self, building: str, title: str, body: str, private: str, now: datetime) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO notes(building, title, body, private, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+            (building, title, body, private, iso(now), iso(now)),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_note(self, note_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+
+    def update_note(self, note_id: int, now: datetime, **fields) -> None:
+        fields = {k: v for k, v in fields.items() if k in ("building", "title", "body", "private")}
+        if not fields:
+            return
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self.conn.execute(f"UPDATE notes SET {sets}, updated_at=? WHERE id=?", (*fields.values(), iso(now), note_id))
+        self.conn.commit()
+
+    def delete_note(self, note_id: int) -> None:
+        self.conn.execute("DELETE FROM notes WHERE id=?", (note_id,))
+        self.conn.commit()
+
+    def notes(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM notes ORDER BY building, id").fetchall()
 
     # --- reports: the morning and evening briefs, kept in City Hall --------
     def add_report(self, kind: str, day: str, text: str, now: datetime) -> int:

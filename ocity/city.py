@@ -15,7 +15,7 @@ from datetime import date, datetime, time, timedelta
 from . import capture, learning, loops, paths, pipeline
 from .ai import AI, ContentItem
 from .buildings import (BUILDINGS, CONTENT_SPRINT_STEPS, DEFAULT_BUILDINGS, DISTRICTS, MODIRAT_COMPANY, MODIRAT_GOAL,
-                        MODIRAT_STEPS, MOTION_GOAL, MOTION_LEADS, MOTION_STEPS, STARTER_TASKS, configure, label)
+                        MODIRAT_STEPS, MOTION_GOAL, MOTION_LEADS, MOTION_STEPS, STARTER_NOTES, STARTER_TASKS, configure, label)
 from .config import Config
 from .db import DB, Loop, Task, parse_iso
 from .paths import GUIDE, STALL_DAYS
@@ -98,6 +98,12 @@ class Result:
 def clean_emoji(s: str | None) -> str:
     """A building's sign: a few characters, nothing that could be read as markup."""
     return "".join(c for c in (s or "") if c not in "<>&\"'").strip()[:4]
+
+
+def clip(text: str | None, limit: int) -> str:
+    """Trim a piece of free text the Mayor wrote: no trailing spaces on lines, no blank edges, at most `limit` chars."""
+    lines = [line.rstrip() for line in str(text or "").replace("\r\n", "\n").split("\n")]
+    return "\n".join(lines).strip()[:limit]
 
 
 class CityHall:
@@ -263,6 +269,7 @@ class CityHall:
         self.seed_loops(now)
         self.seed_motion(now)
         self.seed_modirat(now)
+        self.seed_notes(now)
         self.ensure_marketing_tasks(now)
         self.ensure_path_setup(now)
 
@@ -1381,6 +1388,38 @@ class CityHall:
             self.create_path("smarto", MODIRAT_GOAL, MODIRAT_STEPS, now)
         self.db.add_task(MODIRAT_COMPANY, "smarto", "construction", priority="high", now=now)
 
+    def seed_notes(self, now: datetime) -> None:
+        """Once: each building's info shelf gets what the Mayor already has written down (the motion price sheet)."""
+        if self.db.get_state("notes_seeded"):
+            return
+        self.db.set_state("notes_seeded", "1")
+        for building, title, body, private in STARTER_NOTES:
+            if building in BUILDINGS:
+                self.db.add_note(building, title, body, private, now)
+
+    # --- notes: what each building keeps for reference, beside its tasks -------
+    def add_note(self, building: str, title: str, now: datetime, body: str = "", private: str = "") -> int:
+        if building not in BUILDINGS:
+            raise KeyError(building)
+        return self.db.add_note(building, clip(title, 80) or "یادداشت", clip(body, 20000), clip(private, 20000), now)
+
+    def edit_note(self, note_id: int, now: datetime, **fields) -> None:
+        if "title" in fields:
+            fields["title"] = clip(fields["title"], 80) or "یادداشت"
+        for key in ("body", "private"):
+            if key in fields:
+                fields[key] = clip(fields[key], 20000)
+        if fields.get("building") not in BUILDINGS:
+            fields.pop("building", None)
+        self.db.update_note(note_id, now, **fields)
+
+    def notes_state(self) -> dict[str, list[dict]]:
+        out: dict[str, list[dict]] = {}
+        for n in self.db.notes():
+            out.setdefault(n["building"], []).append(
+                {"id": n["id"], "title": n["title"], "body": n["body"], "private": n["private"]})
+        return out
+
     def add_loop(self, who: str, now: datetime, *, step: str | None = None, amount: int | None = None,
                  paid: int | None = None, followup: date | None = None, building: str | None = None) -> Loop:
         if building not in BUILDINGS:
@@ -1708,6 +1747,7 @@ class CityHall:
             "reports": self.reports_state(),
             "first": self.first_task(now),
             "loops": self.loops_state(now),
+            "notes": self.notes_state(),
             "guide": {"name": GUIDE, "say": self.guide_say(now)},
         }
 

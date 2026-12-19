@@ -31,6 +31,11 @@ follows up on tasks at the right moment, and learns how you work.
 - **Motion graphics services** (موشن گرافیک): its own downtown building, seeded once with a path to steady monthly
   clients (price sheet with 3 packages, a friends' commission program and its message, niche packages, portfolio fixes)
   and open-loop cards for the current leads. Its weekly marketing plan asks for income ideas like referral commissions.
+- **Building info** (🗂 اطلاعات): tapping a building shows two tabs, its tasks and its info shelf. The shelf keeps notes
+  for that building (price sheets, ready-made messages, numbers worth having at hand). Each note has a main text with
+  📋 copy and 📤 send buttons, ready to go to a client, and a 🔒 private part that is never copied. Notes are added, edited
+  and deleted in the Mini App. Motion graphics starts with its package price sheet, with the internal numbers and leads in
+  the private part.
 - **مدیرت** (was SmartO, site مدیرت.ir): one tower of management panels per trade. Fitness OS is now its wing
   «مدیرت · باشگاه»: drawn as part of the tower, its floors add to it and its tasks show inside it. Retail OS stays its own
   building. Seeded once with a pilot path (3 to 5 acquaintances try it free, a 15-minute consultation with each, feedback
